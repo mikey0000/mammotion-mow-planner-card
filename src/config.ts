@@ -1,3 +1,5 @@
+import { normalizeBackground, type MapBackground } from "./background";
+
 export interface CardConfig {
   readonly type: string;
   /** Mowers to offer; every Mammotion mower when omitted. */
@@ -7,6 +9,8 @@ export interface CardConfig {
   readonly angle_offset?: number;
   /** Offer fetching the mower's own planned route in the review step. */
   readonly exact_route?: boolean;
+  /** Imagery drawn under the map. */
+  readonly background?: MapBackground;
 }
 
 export const CARD_TYPE = "mammotion-mow-planner-card";
@@ -35,7 +39,10 @@ export function normalizeConfig(config: unknown): CardConfig {
   if (typeof config !== "object" || config === null || Array.isArray(config)) {
     throw new Error("The card configuration must be an object.");
   }
-  const { type, entities, entity, title, angle_offset, exact_route } = config as Record<string, unknown>;
+  const { type, entities, entity, title, angle_offset, exact_route, background } = config as Record<
+    string,
+    unknown
+  >;
   const mowers = mowerList(entities, entity);
   if (title !== undefined && typeof title !== "string") throw new Error(`"title" must be text.`);
   if (
@@ -53,14 +60,21 @@ export function normalizeConfig(config: unknown): CardConfig {
     ...(title && { title }),
     ...(angle_offset !== undefined && { angle_offset }),
     ...(exact_route !== undefined && { exact_route }),
+    ...optionalBackground(background),
   };
 }
+
+export const optionalBackground = (value: unknown): { background?: MapBackground } => {
+  const background = normalizeBackground(value);
+  return background ? { background } : {};
+};
 
 export function stubConfig(): CardConfig {
   return { type: `custom:${CARD_TYPE}` };
 }
 
-type OptionName = Exclude<keyof CardConfig, "type">;
+/** The options the visual editor offers; `background` is set in YAML. */
+type OptionName = Exclude<keyof CardConfig, "type" | "background">;
 
 const OPTION_TEXT: Readonly<Record<OptionName, { readonly label: string; readonly helper: string }>> = {
   entities: {

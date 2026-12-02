@@ -388,6 +388,56 @@ describe("mow-planner-map", () => {
     expect(root(map).querySelector(`[aria-label="${strings.mower}"]`)).not.toBeNull();
   });
 
+  it("draws the mower's picture turned to its heading, falling back to the arrow when it fails", async () => {
+    const map = await renderMap({
+      mower: { position: { x: 5, y: 5 }, headingDeg: 45 },
+      mowerImage: { url: "/a.webp", turnDeg: 180, fill: 0.5, lengthM: 1 },
+    });
+    const marker = () => root(map).querySelector(".mower");
+    const image = () => marker()?.querySelector("image");
+    expect(marker()?.getAttribute("transform")).toMatch(/rotate\(45\)$/);
+    expect(image()?.getAttribute("transform")).toBe("rotate(180)");
+    expect(image()?.getAttribute("href")).toBe("/a.webp");
+    image()?.dispatchEvent(new Event("error"));
+    await map.updateComplete;
+    expect(image()).toBeNull();
+    expect(marker()?.querySelector("path")).not.toBeNull();
+
+    map.mowerImage = { url: "/a.webp", turnDeg: 180, fill: 0.5, lengthM: 1 };
+    await map.updateComplete;
+    expect(image()).toBeNull();
+    map.mowerImage = { url: "/b.png", turnDeg: 0, fill: 1, lengthM: 1 };
+    await map.updateComplete;
+    expect(image()?.getAttribute("href")).toBe("/b.png");
+  });
+
+  it("draws the mower to the map's scale, growing as the map zooms in but never too small to see", async () => {
+    const map = await renderMap(
+      {
+        mower: { position: { x: 5, y: 5 } },
+        mowerImage: { url: "/a.png", turnDeg: 0, fill: 0.5, lengthM: 8 },
+      },
+      [400, 300],
+    );
+    await settle(map);
+    const width = () => Number(root(map).querySelector(".mower image")?.getAttribute("width"));
+    const fitted = width();
+    expect(fitted).toBeGreaterThan(64);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame"] });
+    try {
+      root(map).querySelector<HTMLButtonElement>(`[aria-label="${strings.zoomIn}"]`)?.click();
+      await vi.advanceTimersByTimeAsync(1_000);
+      await map.updateComplete;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(width()).toBeGreaterThan(fitted * 1.2);
+
+    map.mowerImage = { url: "/a.png", turnDeg: 0, fill: 0.5, lengthM: 0.01 };
+    await settle(map);
+    expect(width()).toBe(64);
+  });
+
   it("omits the mower marker when no position is known", async () => {
     const map = await renderMap();
     expect(root(map).querySelector(`[aria-label="${strings.mower}"]`)).toBeNull();
@@ -429,6 +479,27 @@ describe("mow-planner-map", () => {
     const badgeY = Number(label?.querySelector(".badge-bg")?.getAttribute("cy"));
     const badgeR = Number(label?.querySelector(".badge-bg")?.getAttribute("r"));
     expect(nameY - badgeY - badgeR).toBeGreaterThanOrEqual(8);
+  });
+
+  it("leaves out a name that would overlap another, keeping the selected area's", async () => {
+    const strips: MapModel = {
+      ...model,
+      bounds: { minX: -50, minY: -1.2, maxX: 50, maxY: 1.2 },
+      areas: [
+        { hash: 1, name: "Clothesline", outline: rect(-50, 0, 50, 1.2), areaM2: 120 },
+        { hash: 2, name: "Below clothesline", outline: rect(-50, -1, 50, 0), areaM2: 100 },
+      ],
+      obstacles: [],
+      channels: [],
+    };
+    const names = (map: MowMap) => [...root(map).querySelectorAll(".label .name")].map((n) => n.textContent);
+    const map = await renderMap({ model: strips }, [400, 300]);
+    await settle(map);
+    expect(names(map)).toEqual(["Clothesline"]);
+    map.selected = [2];
+    await settle(map);
+    expect(names(map)).toEqual(["Below clothesline"]);
+    expect(root(map).querySelectorAll(".label .badge")).toHaveLength(1);
   });
 
   it("draws the mower above the dock", async () => {
@@ -594,12 +665,16 @@ describe("mow-planner-map", () => {
   it.each([
     ["in", -100, 1.2, 1.25],
     ["out", 100, 1 / 1.25, 1 / 1.2],
-  ])("zooms %s by about a fifth per wheel notch, about the cursor", async (_, deltaY, min, max) => {
+  ])("zooms %s by about a fifth per Ctrl+wheel notch, about the cursor", async (_, deltaY, min, max) => {
     const map = await renderMap({}, [400, 300]);
     const [dx, dy] = translation(root(map).querySelector(".dock"));
-    const wheel = new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true });
+    const wheel = new WheelEvent("wheel", { deltaY, ctrlKey: true, bubbles: true, cancelable: true });
     // happy-dom's WheelEvent ignores the MouseEvent coordinates in its init dictionary.
-    Object.defineProperties(wheel, { clientX: { value: 100 }, clientY: { value: 80 } });
+    Object.defineProperties(wheel, {
+      clientX: { value: 100 },
+      clientY: { value: 80 },
+      ctrlKey: { value: true },
+    });
     svgOf(map).dispatchEvent(wheel);
     await settle(map);
 
@@ -609,6 +684,67 @@ describe("mow-planner-map", () => {
     expect(factor).toBeGreaterThan(min);
     expect(factor).toBeLessThan(max);
     expect((y - 80) / (dy - 80)).toBeCloseTo(factor, 6);
+  });
+
+  it("shows the whole map again a minute after the view was last moved", async () => {
+    const map = await renderMap({}, [400, 300]);
+    const fitted = translation(root(map).querySelector(".dock"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame"] });
+    const wait = async (ms: number) => {
+      await vi.advanceTimersByTimeAsync(ms);
+      await map.updateComplete;
+    };
+    try {
+      const zoomIn = root(map).querySelector<HTMLButtonElement>(`[aria-label="${strings.zoomIn}"]`);
+      zoomIn?.click();
+      await wait(30_000);
+      zoomIn?.click();
+      await wait(59_000);
+      expect(translation(root(map).querySelector(".dock"))).not.toEqual(fitted);
+      await wait(1_100);
+      expect(translation(root(map).querySelector(".dock"))).toEqual(fitted);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("draws imagery tiles under the map, nudged by the background's offset and rotation", async () => {
+    const background = {
+      url: "/tiles/{z}/{x}/{y}.png",
+      zoom: 20,
+      offset: [1.5, -2] as const,
+      rotation: 3,
+      opacity: 0.9,
+    };
+    const map = await renderMap({ background });
+    const svgEl = svgOf(map);
+    const layer = root(map).querySelector(".viewport > .tiles");
+    const images = [...root(map).querySelectorAll(".tiles image")];
+    expect(svgEl.classList.contains("imagery")).toBe(true);
+    // The first thing drawn, so everything else sits on top.
+    expect(root(map).querySelector(".viewport > :not(defs)")).toBe(layer);
+    expect(layer?.getAttribute("transform")).toBe("translate(1.5 2) rotate(-3)");
+    expect(images.length).toBeGreaterThan(1);
+    for (const image of images) expect(image.getAttribute("href")).toMatch(/^\/tiles\/20\/\d+\/\d+\.png$/);
+    // Tiles tile: neighbouring hrefs differ by one column or row.
+    const columns = new Set(images.map((image) => image.getAttribute("href")?.split("/")[3]));
+    const rows = new Set(images.map((image) => image.getAttribute("href")?.split("/")[4]));
+    expect(columns.size * rows.size).toBe(images.length);
+
+    map.background = undefined;
+    await map.updateComplete;
+    expect(root(map).querySelector(".tiles")).toBeNull();
+    expect(svgEl.classList.contains("imagery")).toBe(false);
+  });
+
+  it("leaves a plain wheel to scroll the page", async () => {
+    const map = await renderMap({}, [400, 300]);
+    const before = translation(root(map).querySelector(".dock"));
+    const wheel = new WheelEvent("wheel", { deltaY: -100, bubbles: true, cancelable: true });
+    svgOf(map).dispatchEvent(wheel);
+    await settle(map);
+    expect(wheel.defaultPrevented).toBe(false);
+    expect(translation(root(map).querySelector(".dock"))).toEqual(before);
   });
 
   it.each([

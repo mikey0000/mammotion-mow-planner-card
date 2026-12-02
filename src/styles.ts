@@ -12,6 +12,12 @@ export const controlStyles = css`
     font-family: var(--ha-font-family-body, Roboto, Noto, sans-serif);
     font-size: var(--ha-font-size-m, 14px);
   }
+  /* Fingers need bigger targets than a mouse. */
+  @media (pointer: coarse) {
+    :host {
+      --mmp-control-height: 48px;
+    }
+  }
   button {
     font: inherit;
     color: inherit;

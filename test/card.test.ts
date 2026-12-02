@@ -470,9 +470,9 @@ describe("map loading", () => {
     expect(textOf(root(card).querySelector(".map"))).not.toContain("Loading map");
   });
 
-  it("names map areas after their switches", async () => {
+  it("names map areas after their switches, keeping the map's name when a switch only prefixes it", async () => {
     const card = await mount(lubaHass());
-    expect(mapEl(card).model?.areas.map((area) => area.name)).toEqual(["Area Front", "Back lawn"]);
+    expect(mapEl(card).model?.areas.map((area) => area.name)).toEqual(["Front", "Back lawn"]);
   });
 
   it("says there is no map yet for an empty response and keeps the area chips working", async () => {
@@ -2033,7 +2033,7 @@ describe("mower picker", () => {
     await settle(card);
     await pick(card, LUBA);
 
-    expect(mapEl(card).model?.areas.map((area) => area.name)).toEqual(["Area Front", "Back lawn"]);
+    expect(mapEl(card).model?.areas.map((area) => area.name)).toEqual(["Front", "Back lawn"]);
   });
 
   it("keeps the picked mower while its state is briefly missing", async () => {

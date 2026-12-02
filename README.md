@@ -48,8 +48,89 @@ type: custom:mammotion-mow-planner-card
 | `title`        | string  | the mower name | Heading of the card.                                                               |
 | `angle_offset` | number  | `0`            | Degrees added to custom path angles in the preview. See [Path angle](#path-angle). |
 | `exact_route`  | boolean | `false`        | Offer **Get route from mower** in the review step. See [Limits](#limits).          |
+| `background`   | object  | none           | Map imagery under the areas. See [Map background](#map-background).                |
 
 The card works best at half a dashboard width or more. On a wide card the map sits beside the settings; on a phone it stays pinned above them while you scroll.
+
+## Mower card
+
+The same file also adds a **Mammotion Mower** card: one mower's live status, stats and controls, with its map.
+
+![The mower card mid-job on a wide dashboard: progress ring, time left, the mower on its map over drone imagery, stat tiles and controls](docs/mower-card.png)
+
+```yaml
+type: custom:mammotion-mower-card
+entity: lawn_mower.luba
+```
+
+| Option           | Type    | Default           | Description                                                                             |
+| ---------------- | ------- | ----------------- | --------------------------------------------------------------------------------------- |
+| `entity`         | string  | the first mower   | The `lawn_mower` entity to show.                                                        |
+| `title`          | string  | the mower name    | Heading of the card.                                                                    |
+| `show_map`       | boolean | `true`            | Show the live map with the mower, its job's areas and the ground covered so far.        |
+| `show_image`     | boolean | `true`            | Show the mower's picture.                                                               |
+| `image`          | string  | the model picture | URL of a picture to show instead of the model's own from [ha-mammotion-assets][assets]. |
+| `stats`          | list    | the mower's stats | The stat tiles, in order. See below.                                                    |
+| `background`     | object  | none              | Map imagery under the areas. See [Map background](#map-background).                     |
+| `presets`        | list    | none              | Scripts offered as buttons under the controls. See below.                               |
+| `heading_offset` | number  | `0`               | Degrees to turn the mower on the map, for a model whose reported heading is off.        |
+
+Each `stats` item is one of the mower's own stats by key (`blade_used_time`, `maintenance_distance`, `maintenance_work_time`, `gps_stars`, `positioning_mode`, `wifi_rssi`), any entity id, or either of those with a `name` and an `icon`. Tapping a tile opens the entity's more-info dialog.
+
+```yaml
+stats:
+  - blade_used_time
+  - key: maintenance_distance
+    name: Odometer
+  - sensor.lawn_soil_moisture
+  - entity: sensor.garden_temperature
+    icon: mdi:thermometer
+```
+
+Each `presets` item is a script entity id, or `{ entity, name, icon }`. A preset shows the script's name, without the mower's name in brackets if the script is named after it, and when it last ran. Tapping one asks first, then runs the script. Presets can't be tapped while the mower is busy, and a sleeping mower is offered Wake up instead.
+
+```yaml
+presets:
+  - script.front_lawn_termownator
+  - entity: script.mow_outside_fence_and_road_termownator
+    name: Fence & road
+    icon: mdi:road-variant
+```
+
+- **Status.** A ring shows the job's progress while mowing, otherwise the battery. Beside it are the state (asleep and charging included), the area being mowed, the time left, the battery, and chips for an error, rain, blades due and a firmware update. On a wide card the minutes left, a battery bar that turns amber and then red as it runs down, and the time the job should be done show large beside them instead.
+- **Map.** The mower is drawn where it is, turned the way it faces, over its job's areas and the ground covered so far.
+- **Stats.** Blade hours against the blade warning, mileage, work time, satellites, RTK and Wi-Fi, each shown when the mower has the sensor.
+- **Controls.** Pause, Resume, Dock and End job (asks first) as the state allows, Wake up for a mower that has gone to sleep, and **Plan a mow** for a mower that is free, which opens the area planned last. Presets, when set, follow as large buttons.
+- **Tap areas to mow them.** Tap an area on the map and a panel floats over the stats with the mow's settings as large tiles: pattern, path angle, cutting height, speed, path spacing and perimeter laps. The map draws the pattern over that area. Tap more areas to add them; they are mowed in the order you tap them, shown by the numbers on the map. Tap a planned area again to take it out, and taking out the last one closes the panel. Tap **Edit**, or any tile, for the full settings; the stripes redraw as you change them, and changed tiles are marked. Changes apply to this mow only and are not saved to the mower. **Start mowing** asks first, and only the planned areas are mowed. Taps do nothing while a job runs. On a sleeping mower the card offers Wake up instead. A plan left untouched for a minute and a half is put away, so a wall tablet goes back to showing the mower.
+
+The picture comes from [ha-mammotion-assets][assets], installed through HACS, picked by the mower's model. Models it has no picture for show the ring alone.
+
+On the map, in both cards, the mower is a photo of its model from above, from the same assets, turned to the mower's heading and drawn to the map's scale at the model's rough length, so it grows as you zoom in. Zoomed far out it keeps a small minimum size so it stays visible. A model without a photo of its own gets the app's map icon for its family, and an unknown model, or one whose image doesn't load, gets an arrow.
+
+[assets]: https://github.com/mikey0000/ha-mammotion-assets
+
+## Map background
+
+Both cards can draw imagery from a slippy-map tile server under the map, such as tiles made from your own drone photos. Set it in YAML:
+
+```yaml
+background:
+  url: /local/assets/tiles/{z}/{x}/{y}.png
+  zoom: 21
+  offset: [0.4, -0.8]
+```
+
+| Key        | Default  | Description                                                                          |
+| ---------- | -------- | ------------------------------------------------------------------------------------ |
+| `url`      | required | Tile URL with `{z}`, `{x}` and `{y}`. A bare URL can be given instead of the object. |
+| `zoom`     | `20`     | The tile zoom level to load; use the finest your tiles have.                         |
+| `offset`   | `[0, 0]` | Metres to move the imagery east and north, to line it up with the mower's map.       |
+| `rotation` | `0`      | Degrees to turn the imagery counter-clockwise.                                       |
+| `opacity`  | `1`      | How strongly the imagery shows, from 0 to 1.                                         |
+
+Over imagery the areas are drawn as outlines, so the lawn shows through. If the outlines sit off the lawn, change `offset` a little at a time until they line up. Where the imagery ends it fades out rather than stopping at a hard edge.
+
+Areas are labelled with the map's own names, such as "Front Lawn" rather than the switch's "Area Front Lawn". Where two names would overlap, the bigger or selected area's name is shown.
 
 ## How the preview is drawn
 
@@ -75,7 +156,7 @@ The mower measures custom angles in its own map frame, which can be rotated from
 - Obstacle detection is offered only when its entity lists one of the option sets the integration is known to produce, because the code sent for **Off** differs between them.
 - Starting a job while the mower is busy without a job to change, such as on its way home from a finished one, ends what it is doing first. The card warns you in the review step.
 - Loading the map makes the integration start a five-minute status stream from the mower. The card loads the map once per mower and again when you press refresh.
-- On a touchscreen one finger scrolls the dashboard; use two fingers, or the buttons, to move and zoom the map.
+- On a touchscreen one finger scrolls the dashboard; use two fingers, or the buttons, to move and zoom the map. With a mouse the wheel scrolls the dashboard too; hold Ctrl to zoom the map with it. A map moved by hand shows the whole garden again after a minute untouched.
 
 ### During a job
 

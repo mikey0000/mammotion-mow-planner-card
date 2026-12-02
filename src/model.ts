@@ -20,6 +20,17 @@ export interface Marker {
   readonly headingDeg?: number;
 }
 
+/** A picture of a mower from above. */
+export interface MowerImage {
+  readonly url: string;
+  /** Degrees to turn the picture clockwise so the mower's front points up. */
+  readonly turnDeg: number;
+  /** How much of the picture's height the mower's length takes up, from 0 to 1. */
+  readonly fill: number;
+  /** The mower's rough length, so it can be drawn to the map's scale. */
+  readonly lengthM: number;
+}
+
 export interface Bounds {
   readonly minX: number;
   readonly minY: number;

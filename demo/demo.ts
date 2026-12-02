@@ -1,5 +1,6 @@
 import "../src/index";
 import { CARD_TYPE } from "../src/config";
+import { STATUS_CARD_TYPE } from "../src/status-config";
 import type { HomeAssistant } from "../src/ha/types";
 import { demoHass, type DemoOptions, type SavedEntity, type ServiceCall } from "./fixtures";
 
@@ -70,7 +71,7 @@ const options: DemoOptions = {
     } catch {
       // Private windows may refuse storage; the change still shows until the page is left.
     }
-    card.hass = hass;
+    for (const card of cards) card.hass = hass;
   },
   onCall: (call) => {
     window.demoCalls.push(call);
@@ -83,11 +84,28 @@ const options: DemoOptions = {
 const tile = document.createElement("ha-card");
 tile.innerHTML = `<div class="tile"><i></i><div><b>Living room</b><span>21.5 °C · stock tile for comparison</span></div></div>`;
 
-const card = document.createElement(CARD_TYPE) as CardElement;
-card.setConfig({
-  type: `custom:${CARD_TYPE}`,
-  ...(params.has("offset") && { angle_offset: Number(params.get("offset")) }),
-  ...(params.has("route") && { exact_route: true }),
-});
-card.hass = demoHass(options);
-document.querySelector("#dashboard")?.append(tile, card);
+const hass = demoHass(options);
+/** `?status` shows the mower card for each demo mower instead of the planner. */
+const cards: CardElement[] = params.has("status")
+  ? Object.keys(hass.states)
+      .filter((id) => id.startsWith("lawn_mower."))
+      .map((entity) => {
+        const card = document.createElement(STATUS_CARD_TYPE) as CardElement;
+        const slug = entity.slice("lawn_mower.".length);
+        card.setConfig({
+          type: `custom:${STATUS_CARD_TYPE}`,
+          entity,
+          presets: [`script.${slug}_front`, `script.${slug}_edges`],
+        });
+        return card;
+      })
+  : [document.createElement(CARD_TYPE) as CardElement];
+if (!params.has("status")) {
+  cards[0]?.setConfig({
+    type: `custom:${CARD_TYPE}`,
+    ...(params.has("offset") && { angle_offset: Number(params.get("offset")) }),
+    ...(params.has("route") && { exact_route: true }),
+  });
+}
+for (const card of cards) card.hass = hass;
+document.querySelector("#dashboard")?.append(tile, ...cards);

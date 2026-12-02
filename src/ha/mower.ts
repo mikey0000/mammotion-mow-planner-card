@@ -156,7 +156,7 @@ interface Lookups {
   readonly toggle: Lookup;
 }
 
-interface Sibling {
+export interface Sibling {
   readonly key: string | undefined;
   readonly state: HassEntity;
 }
@@ -208,7 +208,8 @@ function deviceEntries(registry: Registry, deviceId: string): readonly EntityReg
   return devices.get(deviceId) ?? [];
 }
 
-function siblings(hass: HomeAssistant, entityId: string): Sibling[] {
+/** Every entity on the same device as `entityId`, with its translation key. */
+export function siblings(hass: HomeAssistant, entityId: string): Sibling[] {
   const deviceId = hass.entities[entityId]?.device_id;
   if (deviceId === undefined) return [];
   return deviceEntries(hass.entities, deviceId).flatMap((entry) => {
@@ -661,4 +662,12 @@ export async function startMow(
   data: Record<string, unknown>,
 ): Promise<void> {
   await hass.callService("mammotion", "start_mow", data, { entity_id: entityId }, true, false);
+}
+
+/** The ground covered by the running job, or undefined when there is none to show. */
+export async function fetchMowProgress(
+  hass: HomeAssistant,
+  entityId: string,
+): Promise<FeatureCollection | undefined> {
+  return asFeatures(await responseOf(hass, "get_mow_progress_geojson", entityId));
 }
