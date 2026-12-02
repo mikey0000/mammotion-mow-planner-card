@@ -83,7 +83,7 @@ const LABEL_HEIGHT_PX = 18;
 /** How far, in metres, the edge of the imagery fades out, so where the tiles end looks soft. */
 const IMAGERY_FEATHER_M = 1.2;
 /** The mower is drawn to the map's scale, but never shorter than this, so it stays visible zoomed out. */
-const MIN_MOWER_PX = 18;
+const MIN_MOWER_PX = 32;
 const PAN_KEYS: Partial<Record<string, readonly [number, number]>> = {
   ArrowLeft: [PAN_STEP_PX, 0],
   ArrowRight: [-PAN_STEP_PX, 0],

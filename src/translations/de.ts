@@ -169,7 +169,7 @@ export const de: Record<keyof typeof en, string> = {
   "mow.body": "{name} mäht {area} ({size} m²) mit diesen Einstellungen:",
   "plan.title": "{area} mähen",
   "plan.hint":
-    "Die Streifen zeigen, wie dieser Mähvorgang verläuft. Tippe auf eine andere Fläche, um zu wechseln.",
+    "Die Streifen zeigen, wie dieser Mähvorgang verläuft. Tippe auf weitere Flächen, um sie hinzuzufügen, oder erneut auf eine, um sie zu entfernen.",
   "plan.once": "Änderungen gelten nur für diesen Mähvorgang. Der Mäher behält seine eigenen Einstellungen.",
   "plan.edit": "Bearbeiten",
   "plan.done": "Fertig",

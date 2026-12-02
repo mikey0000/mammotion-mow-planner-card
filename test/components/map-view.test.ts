@@ -415,14 +415,14 @@ describe("mow-planner-map", () => {
     const map = await renderMap(
       {
         mower: { position: { x: 5, y: 5 } },
-        mowerImage: { url: "/a.png", turnDeg: 0, fill: 0.5, lengthM: 4 },
+        mowerImage: { url: "/a.png", turnDeg: 0, fill: 0.5, lengthM: 8 },
       },
       [400, 300],
     );
     await settle(map);
     const width = () => Number(root(map).querySelector(".mower image")?.getAttribute("width"));
     const fitted = width();
-    expect(fitted).toBeGreaterThan(36);
+    expect(fitted).toBeGreaterThan(64);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame"] });
     try {
       root(map).querySelector<HTMLButtonElement>(`[aria-label="${strings.zoomIn}"]`)?.click();
@@ -435,7 +435,7 @@ describe("mow-planner-map", () => {
 
     map.mowerImage = { url: "/a.png", turnDeg: 0, fill: 0.5, lengthM: 0.01 };
     await settle(map);
-    expect(width()).toBe(36);
+    expect(width()).toBe(64);
   });
 
   it("omits the mower marker when no position is known", async () => {

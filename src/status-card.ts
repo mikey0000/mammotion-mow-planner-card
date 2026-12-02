@@ -63,16 +63,17 @@ import { controlStyles } from "./styles";
 type Action =
   | {
       readonly kind: "mow";
-      readonly area: AreaSwitch;
+      /** In mowing order. */
+      readonly areas: readonly AreaSwitch[];
       readonly settings: MowSettings;
       readonly data: Record<string, unknown>;
     }
   | { readonly kind: "preset"; readonly entity: string; readonly name: string }
   | { readonly kind: "cancel_job" };
 
-/** An area being planned, with the settings changed for this mow only. */
+/** The areas being planned, in the order they were tapped, with the settings changed for this mow only. */
 interface Plan {
-  readonly area: AreaSwitch;
+  readonly areas: readonly AreaSwitch[];
   readonly edits: Partial<MowSettings>;
   /** Showing the full settings editor rather than the summary tiles. */
   readonly editing: boolean;
@@ -149,7 +150,7 @@ export class MowerStatusCard extends LitElement {
   @state() private request: Request = IDLE;
   /** The tapped area, whose pattern the map previews while its settings are adjusted. */
   @state() private plan?: Plan;
-  @state() private preview?: AreaPreview;
+  @state() private previews: readonly AreaPreview[] = [];
   /** The control button whose call is under way. */
   @state() private pending?: string;
   @state() private controlError = false;
@@ -373,34 +374,50 @@ export class MowerStatusCard extends LitElement {
     return this.mower && this.plan && { ...this.mower.settings, ...this.plan.edits };
   }
 
-  /** Redraws the planned area's pattern, only when the area, settings or map changed. */
-  private refreshPreview(): void {
+  /** The map's shapes of the planned areas. */
+  private get planZones() {
     const { plan, map } = this;
-    const settings = this.planSettings;
-    const model = map.status === "ready" ? map.model : undefined;
-    const zone = plan && model?.areas.find((z) => z.hash === plan.area.hash);
-    const key = JSON.stringify([zone?.hash, settings, model?.origin, model?.bounds]);
-    if (key === this.previewKey) return;
-    this.previewKey = key;
-    this.preview = zone && model && settings ? previewArea(zone, model.obstacles, settings) : undefined;
+    if (!plan || map.status !== "ready") return [];
+    return plan.areas.flatMap((area) => map.model.areas.filter((z) => z.hash === area.hash));
   }
 
-  /** Plans the tapped area; a sleeping mower is offered Wake up instead. */
+  /** Redraws the planned areas' patterns, only when the areas, settings or map changed. */
+  private refreshPreview(): void {
+    const { map } = this;
+    const settings = this.planSettings;
+    const model = map.status === "ready" ? map.model : undefined;
+    const zones = this.planZones;
+    const key = JSON.stringify([zones.map((z) => z.hash), settings, model?.origin, model?.bounds]);
+    if (key === this.previewKey) return;
+    this.previewKey = key;
+    this.previews =
+      model && settings ? zones.map((zone) => previewArea(zone, model.obstacles, settings)) : [];
+  }
+
+  /** Adds the tapped area to the plan, or takes it out; a sleeping mower is offered Wake up instead. */
   private readonly onAreaTap = (event: CustomEvent<{ hash: number }>) => {
     this.planArea(event.detail.hash);
   };
 
-  /** Plans an area; a sleeping mower is offered Wake up instead. */
+  /**
+   * Adds an area to the plan, or takes it out if it is already in; taking out the last one puts the
+   * plan away. A sleeping mower is offered Wake up instead.
+   */
   private planArea(hash: number): void {
-    const { mower } = this;
+    const { mower, plan } = this;
     const area = mower?.areas.find((a) => a.hash === hash);
     if (!mower || !area || this.tapBlocker || this.request.status !== "idle") return;
     if (this.status?.asleep) {
-      this.confirm({ kind: "mow", area, settings: mower.settings, data: {} });
+      this.confirm({ kind: "mow", areas: [area], settings: mower.settings, data: {} });
       return;
     }
-    this.lastArea = hash;
-    this.plan = { area, edits: this.plan?.edits ?? {}, editing: this.plan?.editing ?? false };
+    const planned = plan?.areas ?? [];
+    const taken = planned.some((a) => a.hash === hash);
+    const areas = taken ? planned.filter((a) => a.hash !== hash) : [...planned, area];
+    if (!taken) this.lastArea = hash;
+    this.plan = areas.length
+      ? { areas, edits: plan?.edits ?? {}, editing: plan?.editing ?? false }
+      : undefined;
   }
 
   /** Any touch or key in the card keeps an open plan from being put away. */
@@ -434,9 +451,13 @@ export class MowerStatusCard extends LitElement {
     const names = new Set([...mower.heldSettings, ...(Object.keys(plan.edits) as SettingName[])]);
     this.confirm({
       kind: "mow",
-      area: plan.area,
+      areas: plan.areas,
       settings,
-      data: startMowData(settings, [...names], [plan.area.entityId]),
+      data: startMowData(
+        settings,
+        [...names],
+        plan.areas.map((area) => area.entityId),
+      ),
     });
   }
 
@@ -703,12 +724,12 @@ export class MowerStatusCard extends LitElement {
                 .selected=${
                   mower.runningJob?.areas ??
                   (plan
-                    ? [plan.area.hash]
+                    ? plan.areas.map((area) => area.hash)
                     : request.status === "confirming" && request.action.kind === "mow"
-                      ? [request.action.area.hash]
+                      ? request.action.areas.map((area) => area.hash)
                       : [])
                 }
-                .previews=${plan && this.preview ? [this.preview] : []}
+                .previews=${plan ? this.previews : []}
                 .route=${plan ? undefined : this.progress}
                 .mower=${mowerMarker(mower, map, this.config?.heading_offset)}
                 .mowerImage=${this.latestHass && modelTopView(this.latestHass, mower.entityId)}
@@ -828,15 +849,15 @@ export class MowerStatusCard extends LitElement {
     `;
   }
 
-  /** The tapped area's settings beside its previewed pattern, then Start, which asks first. */
+  /** The tapped areas' settings beside their previewed patterns, then Start, which asks first. */
   private renderPlan(mower: Mower, plan: Plan): TemplateResult {
     const settings = this.planSettings ?? mower.settings;
-    const zone =
-      this.map.status === "ready" ? this.map.model.areas.find((z) => z.hash === plan.area.hash) : undefined;
-    const lengthM = this.preview?.lengthM ?? 0;
+    const zones = this.planZones;
+    const areaM2 = zones.reduce((sum, z) => sum + z.areaM2, 0);
+    const lengthM = this.previews.reduce((sum, p) => sum + p.lengthM, 0);
     const minutes = settings.speed > 0 ? Math.max(1, Math.round(lengthM / settings.speed / 60)) : 0;
     const summary = [
-      zone && this.t("summary.area_size", { size: this.num(zone.areaM2) }),
+      zones.length > 0 && this.t("summary.area_size", { size: this.num(areaM2) }),
       lengthM > 0 && this.t("summary.distance", { km: this.num(lengthM / 1000, 1) }),
       lengthM > 0 &&
         minutes > 0 &&
@@ -855,7 +876,7 @@ export class MowerStatusCard extends LitElement {
         }}
       >
         <div class="plan-head">
-          <h3 id="plan-title">${this.t("plan.title", { area: plan.area.name })}</h3>
+          <h3 id="plan-title">${this.t("plan.title", { area: this.areaList(plan.areas) })}</h3>
           <button
             class="icon-button"
             aria-label=${this.t("action.cancel")}
@@ -1087,7 +1108,7 @@ export class MowerStatusCard extends LitElement {
       >
         ${
           action?.kind === "mow"
-            ? this.renderMowBody(mower, action.area, action.settings)
+            ? this.renderMowBody(mower, action.areas, action.settings)
             : action?.kind === "preset"
               ? html`<h3 id="dialog-title">${this.t("preset.title", { name: action.name })}</h3>
                   <p>${this.t("preset.body", { name: mower.name })}</p>`
@@ -1182,12 +1203,26 @@ export class MowerStatusCard extends LitElement {
     return rows.filter((row) => row !== false);
   }
 
-  private renderMowBody(mower: Mower, area: AreaSwitch, s: MowSettings): TemplateResult {
-    const zone =
-      this.map.status === "ready" ? this.map.model.areas.find((z) => z.hash === area.hash) : undefined;
+  /** Area names, as the map labels them, as a list in the card's language: "Front, Back and Side". */
+  private areaList(areas: readonly AreaSwitch[]): string {
+    const { map } = this;
+    const name = (area: AreaSwitch) =>
+      (map.status === "ready" ? map.model.areas.find((z) => z.hash === area.hash)?.name : undefined) ??
+      area.name;
+    return new Intl.ListFormat(this.language, { type: "conjunction" }).format(areas.map(name));
+  }
+
+  private renderMowBody(mower: Mower, areas: readonly AreaSwitch[], s: MowSettings): TemplateResult {
+    const { map } = this;
+    const hashes = new Set(areas.map((a) => a.hash));
+    const areaM2 =
+      map.status === "ready"
+        ? map.model.areas.filter((z) => hashes.has(z.hash)).reduce((sum, z) => sum + z.areaM2, 0)
+        : 0;
+    const names = this.areaList(areas);
     return html`
-      <h3 id="dialog-title">${this.t("mow.title", { area: area.name })}</h3>
-      <p>${this.t("mow.body", { name: mower.name, area: area.name, size: this.num(zone?.areaM2 ?? 0) })}</p>
+      <h3 id="dialog-title">${this.t("mow.title", { area: names })}</h3>
+      <p>${this.t("mow.body", { name: mower.name, area: names, size: this.num(areaM2) })}</p>
       <dl class="settings">
         ${this.settingRows(s).map(
           ([label, value]) =>

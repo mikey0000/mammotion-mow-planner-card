@@ -163,7 +163,8 @@ export const en = {
   "mow.title": "Mow {area}?",
   "mow.body": "{name} will mow {area} ({size} m²) with these settings:",
   "plan.title": "Mow {area}",
-  "plan.hint": "The stripes show how this mow will run. Tap another area to switch.",
+  "plan.hint":
+    "The stripes show how this mow will run. Tap more areas to add them, or one again to take it out.",
   "plan.once": "Changes apply to this mow only. The mower keeps its own settings.",
   "plan.edit": "Edit",
   "plan.done": "Done",

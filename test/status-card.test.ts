@@ -315,7 +315,7 @@ describe("tap an area to mow", () => {
     const hass = hassWith();
     const card = await mount(hass);
     await tapArea(card);
-    expect(planOf(card)?.textContent).toContain("Mow Area Front");
+    expect(planOf(card)?.textContent).toContain("Mow Front");
     expect(tiles(card)).toEqual(expect.arrayContaining(["Cutting height 55 mm", "Speed 0.4 m/s"]));
     expect(root(card).querySelector("mow-planner-settings")).toBeNull();
     expect(mapOf(card)?.selected).toEqual([111]);
@@ -343,7 +343,7 @@ describe("tap an area to mow", () => {
     const changed = [...root(card).querySelectorAll(".plan-tile.changed")].map((t) => t.textContent);
     expect(changed).toHaveLength(3);
     const dialog = await startPlan(card);
-    expect(dialog.textContent).toContain("Mow Area Front?");
+    expect(dialog.textContent).toContain("Mow Front?");
     expect(dialog.textContent).toContain("40 mm");
     await arm(card);
     await click(card, buttonNamed(dialog, "Start now"));
@@ -369,14 +369,47 @@ describe("tap an area to mow", () => {
     expect(scrolled).toHaveBeenLastCalledWith({ top: 0 });
   });
 
-  it("switches area on another tap, keeping the changes, and Cancel leaves the plan", async () => {
-    const hass = hassWith();
-    const card = await mount(hass);
+  it("adds areas on more taps in tap order, keeping the changes, and a second tap takes one out", async () => {
+    const card = await mount(hassWith());
     await tapArea(card);
     await edit(card, { speed: 0.3 });
     await tapArea(card, 222);
-    expect(mapOf(card)?.selected).toEqual([222]);
+    expect(mapOf(card)?.selected).toEqual([111, 222]);
+    expect(mapOf(card)?.previews.map((p) => p.hash)).toEqual([111, 222]);
+    expect(planOf(card)?.querySelector("h3")?.textContent).toBe("Mow Front and Back lawn");
     expect(panelOf(card).settings).toMatchObject({ speed: 0.3 });
+    await tapArea(card, 111);
+    expect(mapOf(card)?.selected).toEqual([222]);
+    expect(planOf(card)?.querySelector("h3")?.textContent).toBe("Mow Back lawn");
+  });
+
+  it("puts the plan away when its last area is tapped out", async () => {
+    const hass = hassWith();
+    const card = await mount(hass);
+    await tapArea(card);
+    await tapArea(card);
+    expect(planOf(card)).toBeNull();
+    expect(mapOf(card)?.selected).toEqual([]);
+    expect(calls(hass, "start_mow")).toEqual([]);
+  });
+
+  it("starts every planned area in the order they were tapped", async () => {
+    const hass = hassWith();
+    const card = await mount(hass);
+    await tapArea(card, 222);
+    await tapArea(card, 111);
+    const dialog = await startPlan(card);
+    expect(dialog.textContent).toContain("Mow Back lawn and Front?");
+    await arm(card);
+    await click(card, buttonNamed(dialog, "Start now"));
+    expect(calls(hass, "start_mow")[0]?.data).toMatchObject({ areas: ["switch.luba_back_lawn", FRONT] });
+  });
+
+  it("Cancel leaves the plan", async () => {
+    const hass = hassWith();
+    const card = await mount(hass);
+    await tapArea(card);
+    await tapArea(card, 222);
     const plan = planOf(card);
     if (!plan) throw new Error("no plan");
     await click(card, buttonNamed(plan, "Cancel"));
