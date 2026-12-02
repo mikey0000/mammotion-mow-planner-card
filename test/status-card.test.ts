@@ -630,6 +630,26 @@ describe("picture", () => {
   });
 });
 
+describe("map picture", () => {
+  const top = async (name: string) =>
+    mapOf(await mount(makeHass(statusEntities(), [device("dev1", name, "Luba")], withMap)))?.mowerImage;
+  const ASSETS = "/hacsfiles/ha-mammotion-assets/dist/assets";
+
+  it("gives the map the model's own photo from above", async () => {
+    expect(await top("Luba-MSQ3AV84")).toEqual({ url: `${ASSETS}/car_434.png`, turnDeg: 0, fill: 1 });
+    expect((await top("Yuka-MNTXVHBE"))?.url).toBe(`${ASSETS}/car_yuka_new.png`);
+  });
+
+  it("falls back to the family's map icon, turned front up, for a model without a photo", async () => {
+    expect(await top("Luba-MN1234")).toEqual({
+      url: `${ASSETS}/map/dc_newui_icon_map_luba2.webp`,
+      turnDeg: 180,
+      fill: 0.6,
+    });
+    expect(await top("Mower")).toBeUndefined();
+  });
+});
+
 describe("offline picture", () => {
   it("shows the app's offline picture for a sleeping mower", async () => {
     const card = await mount(

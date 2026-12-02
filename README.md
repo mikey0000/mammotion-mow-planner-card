@@ -56,6 +56,8 @@ The card works best at half a dashboard width or more. On a wide card the map si
 
 The same file also adds a **Mammotion Mower** card: one mower's live status, stats and controls, with its map.
 
+![The mower card mid-job on a wide dashboard: progress ring, time left, the mower on its map over drone imagery, stat tiles and controls](docs/mower-card.png)
+
 ```yaml
 type: custom:mammotion-mower-card
 entity: lawn_mower.luba
@@ -83,12 +85,15 @@ stats:
     icon: mdi:thermometer
 ```
 
-- **Status.** A ring shows the job's progress while mowing, otherwise the battery. Beside it are the state (asleep and charging included), the area being mowed, the time left, and chips for an error, rain, blades due and a firmware update.
+- **Status.** A ring shows the job's progress while mowing, otherwise the battery. Beside it are the state (asleep and charging included), the area being mowed, the time left, and chips for an error, rain, blades due and a firmware update. On a wide card the minutes left and the time the job should be done show large beside them.
+- **Map.** The mower is drawn where it is, turned the way it faces, over its job's areas and the ground covered so far.
 - **Stats.** Blade hours against the blade warning, mileage, work time, satellites, RTK and Wi-Fi, each shown when the mower has the sensor.
 - **Controls.** Pause, Resume, Dock and End job (asks first) as the state allows, Wake up for a mower that has gone to sleep, and **Plan a mow** for a mower that is free, which opens the area planned last.
 - **Tap an area to mow it.** Tap an area on the map and a panel floats over the stats with the mow's settings as large tiles: pattern, path angle, cutting height, speed, path spacing and perimeter laps. The map draws the pattern over that area. Tap **Edit**, or any tile, for the full settings; the stripes redraw as you change them, and changed tiles are marked. Changes apply to this mow only and are not saved to the mower. Tap another area to switch. **Start mowing** asks first, and only that area is mowed. Taps do nothing while a job runs. On a sleeping mower the card offers Wake up instead. A plan left untouched for a minute and a half is put away, so a wall tablet goes back to showing the mower.
 
 The picture comes from [ha-mammotion-assets][assets], installed through HACS, picked by the mower's model. Models it has no picture for show the ring alone.
+
+On the map, in both cards, the mower is a photo of its model from above, from the same assets, turned to the mower's heading. A model without a photo of its own gets the app's map icon for its family, and an unknown model, or one whose image doesn't load, gets an arrow.
 
 [assets]: https://github.com/mikey0000/ha-mammotion-assets
 

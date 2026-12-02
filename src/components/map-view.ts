@@ -5,7 +5,7 @@ import { LitElement, css, html, nothing, svg, type PropertyValues } from "lit";
 import { property, query, state } from "lit/decorators.js";
 import { ref } from "lit/directives/ref.js";
 import type { MapBackground } from "../background";
-import type { AreaPreview, MapModel, Marker, Point, Zone } from "../model";
+import type { AreaPreview, MapModel, Marker, MowerImage, Point, Zone } from "../model";
 import { backgroundTiles, type Tile } from "../geo/tiles";
 import { controlStyles } from "../styles";
 import { labelPosition } from "../geo/label";
@@ -59,6 +59,8 @@ const PAN_STEP_PX = 48;
 const IDLE_REFIT_MS = 60_000;
 const MIN_LABEL_WIDTH_PX = 48;
 const MOWER_CLEARANCE_PX = 24;
+/** How wide the mower is drawn on the map, in pixels. */
+const MOWER_IMAGE_PX = 40;
 const PAN_KEYS: Partial<Record<string, readonly [number, number]>> = {
   ArrowLeft: [PAN_STEP_PX, 0],
   ArrowRight: [-PAN_STEP_PX, 0],
@@ -71,6 +73,8 @@ export class MowMap extends LitElement {
   @property({ attribute: false }) selected: readonly number[] = [];
   @property({ attribute: false }) previews: readonly AreaPreview[] = [];
   @property({ attribute: false }) mower?: Marker;
+  /** A picture of the mower from above, front up; an arrow when unset or it fails to load. */
+  @property({ attribute: false }) mowerImage?: MowerImage;
   @property({ attribute: false }) route?: readonly (readonly Point[])[];
   /** Nothing is rendered until these are set. */
   @property({ attribute: false }) strings?: MapStrings;
@@ -81,6 +85,7 @@ export class MowMap extends LitElement {
   @property({ attribute: false }) background?: MapBackground;
 
   @state() private view: View = { x: 0, y: 0, scale: 1 };
+  @state() private mowerImageFailed = false;
   @query(".viewport") private readonly viewport?: SVGGElement;
   @query(".controls") private readonly controls?: HTMLElement;
   @query(".caption") private readonly caption?: HTMLElement;
@@ -124,6 +129,8 @@ export class MowMap extends LitElement {
   }
 
   protected override willUpdate(changed: PropertyValues): void {
+    const image = changed.get("mowerImage") as MowerImage | undefined;
+    if (changed.has("mowerImage") && image?.url !== this.mowerImage?.url) this.mowerImageFailed = false;
     if (changed.has("model")) {
       const obstacles = (this.model?.obstacles ?? []).map((o) => o.outline);
       this.areaShapes = (this.model?.areas ?? []).map((zone) => ({
@@ -283,10 +290,18 @@ export class MowMap extends LitElement {
     </g>`;
   }
 
-  private renderMower(strings: MapStrings, { position, headingDeg }: Marker) {
+  private renderMower(strings: MapStrings, { position, headingDeg = 0 }: Marker) {
     const { x, y } = toScreen(this.view, position);
-    return svg`<g class="mower" role="img" aria-label=${strings.mower} transform="translate(${x} ${y}) rotate(${headingDeg ?? 0})">
-      <path d="M0 -13L10 11L0 6L-10 11Z" />
+    const image = this.mowerImageFailed ? undefined : this.mowerImage;
+    const size = MOWER_IMAGE_PX / (image?.fill ?? 1);
+    return svg`<g class="mower" role="img" aria-label=${strings.mower} transform="translate(${x} ${y}) rotate(${headingDeg})">
+      ${
+        image
+          ? svg`<image href=${image.url} x=${-size / 2} y=${-size / 2} width=${size} height=${size} transform="rotate(${image.turnDeg})" @error=${() => {
+              this.mowerImageFailed = true;
+            }} />`
+          : svg`<path d="M0 -13L10 11L0 6L-10 11Z" />`
+      }
     </g>`;
   }
 
@@ -634,6 +649,9 @@ export class MowMap extends LitElement {
       }
       .dock path {
         fill: var(--primary-text-color, #212121);
+      }
+      .mower image {
+        filter: drop-shadow(0 1px 3px rgb(0 0 0 / 60%));
       }
       .mower path {
         fill: var(--mmp-mower-color);

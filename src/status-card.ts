@@ -44,7 +44,7 @@ import {
   type AreaSwitch,
   type Mower,
 } from "./ha/mower";
-import { modelPictures } from "./ha/picture";
+import { modelPictures, modelTopView } from "./ha/picture";
 import { FEATURE, readStatus, STAT_KEYS, type MowerStatus, type StatKey } from "./ha/status";
 import type { HassEntity, HomeAssistant } from "./ha/types";
 import { isRtl, localize, type StringKey } from "./localize";
@@ -646,6 +646,7 @@ export class MowerStatusCard extends LitElement {
                 .previews=${plan && this.preview ? [this.preview] : []}
                 .route=${plan ? undefined : this.progress}
                 .mower=${mowerMarker(mower, map)}
+                .mowerImage=${this.latestHass && modelTopView(this.latestHass, mower.entityId)}
                 .strings=${this.mapStrings}
                 .note=${hint}
                 ?readonly=${Boolean(blocker)}

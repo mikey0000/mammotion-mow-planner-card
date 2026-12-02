@@ -388,6 +388,30 @@ describe("mow-planner-map", () => {
     expect(root(map).querySelector(`[aria-label="${strings.mower}"]`)).not.toBeNull();
   });
 
+  it("draws the mower's picture turned to its heading, falling back to the arrow when it fails", async () => {
+    const map = await renderMap({
+      mower: { position: { x: 5, y: 5 }, headingDeg: 45 },
+      mowerImage: { url: "/a.webp", turnDeg: 180, fill: 0.5 },
+    });
+    const marker = () => root(map).querySelector(".mower");
+    const image = () => marker()?.querySelector("image");
+    expect(marker()?.getAttribute("transform")).toMatch(/rotate\(45\)$/);
+    expect(image()?.getAttribute("transform")).toBe("rotate(180)");
+    expect(image()?.getAttribute("href")).toBe("/a.webp");
+    expect(image()?.getAttribute("width")).toBe("80");
+    image()?.dispatchEvent(new Event("error"));
+    await map.updateComplete;
+    expect(image()).toBeNull();
+    expect(marker()?.querySelector("path")).not.toBeNull();
+
+    map.mowerImage = { url: "/a.webp", turnDeg: 180, fill: 0.5 };
+    await map.updateComplete;
+    expect(image()).toBeNull();
+    map.mowerImage = { url: "/b.png", turnDeg: 0, fill: 1 };
+    await map.updateComplete;
+    expect(image()?.getAttribute("href")).toBe("/b.png");
+  });
+
   it("omits the mower marker when no position is known", async () => {
     const map = await renderMap();
     expect(root(map).querySelector(`[aria-label="${strings.mower}"]`)).toBeNull();

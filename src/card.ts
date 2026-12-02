@@ -19,6 +19,7 @@ import { defineOnce } from "./define";
 import { plannedDirections } from "./geo/direction";
 import { previewArea } from "./geo/preview";
 import { loadMap, mowerMarker, projectLines, type MapState } from "./ha/map";
+import { modelTopView } from "./ha/picture";
 import {
   findMowers,
   modifyJobData,
@@ -757,6 +758,7 @@ export class MowPlannerCard extends LitElement {
           .selected=${this.selectedAreas.map((area) => area.hash)}
           .previews=${this.previews}
           .mower=${mowerMarker(this.mower, this.map)}
+          .mowerImage=${this.mower && this.latestHass && modelTopView(this.latestHass, this.mower.entityId)}
           .route=${this.route.status === "ready" ? this.route.lines : undefined}
           .strings=${this.mapStrings}
           .note=${approximate ? this.t("preview.approximate") : undefined}
