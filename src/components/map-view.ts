@@ -45,6 +45,24 @@ interface AreaShape {
   readonly widthM: number;
 }
 
+/** Where an area's label is drawn, in screen pixels, and whether its name fits there. */
+interface PlacedLabel {
+  readonly zone: Zone;
+  readonly x: number;
+  readonly y: number;
+  readonly order?: number;
+  readonly showName: boolean;
+}
+
+interface Box {
+  readonly x0: number;
+  readonly y0: number;
+  readonly x1: number;
+  readonly y1: number;
+}
+
+const overlaps = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+
 interface ClientPoint {
   readonly clientX: number;
   readonly clientY: number;
@@ -59,8 +77,13 @@ const PAN_STEP_PX = 48;
 const IDLE_REFIT_MS = 60_000;
 const MIN_LABEL_WIDTH_PX = 48;
 const MOWER_CLEARANCE_PX = 24;
-/** How wide the mower is drawn on the map, in pixels. */
-const MOWER_IMAGE_PX = 40;
+/** A rough width of one character of a label, to keep names apart without measuring text. */
+const LABEL_CHAR_PX = 7;
+const LABEL_HEIGHT_PX = 18;
+/** How far, in metres, the edge of the imagery fades out, so where the tiles end looks soft. */
+const IMAGERY_FEATHER_M = 1.2;
+/** The mower is drawn to the map's scale, but never shorter than this, so it stays visible zoomed out. */
+const MIN_MOWER_PX = 18;
 const PAN_KEYS: Partial<Record<string, readonly [number, number]>> = {
   ArrowLeft: [PAN_STEP_PX, 0],
   ArrowRight: [-PAN_STEP_PX, 0],
@@ -190,6 +213,13 @@ export class MowMap extends LitElement {
       >
         <g class="viewport" @panzoomchange=${this.onViewChange}>
           <defs>
+            <filter id="feather">
+              <feGaussianBlur in="SourceAlpha" stdDeviation=${IMAGERY_FEATHER_M} result="blurred" />
+              <feComponentTransfer in="blurred" result="mask">
+                <feFuncA type="linear" slope="2" intercept="-1" />
+              </feComponentTransfer>
+              <feComposite in="SourceGraphic" in2="mask" operator="in" />
+            </filter>
             ${this.areaShapes.map(({ d }, i) => svg`<clipPath id="clip-${i}"><path d=${d} /></clipPath>`)}
             ${previews.map(
               ({ shape }, i) =>
@@ -211,7 +241,7 @@ export class MowMap extends LitElement {
           }
         </g>
         <g class="overlay">
-          ${this.areaShapes.map((shape) => this.renderLabel(shape, order.get(shape.zone.hash), mower))}
+          ${this.placeLabels(order, mower).map((label) => this.renderLabel(label))}
           ${model.dock && this.renderDock(strings, model.dock)}
           ${this.mower && this.renderMower(strings, this.mower)}
         </g>
@@ -232,7 +262,7 @@ export class MowMap extends LitElement {
     const { background, tiles } = this;
     if (!background || !tiles.length) return nothing;
     const [east, north] = background.offset;
-    return svg`<g class="tiles" opacity=${background.opacity} transform="translate(${east} ${-north}) rotate(${-background.rotation})">
+    return svg`<g class="tiles" filter="url(#feather)" opacity=${background.opacity} transform="translate(${east} ${-north}) rotate(${-background.rotation})">
       ${tiles.map(
         (tile) =>
           svg`<image href=${tile.href} x=${tile.x} y=${tile.y} width=${tile.width} height=${tile.height} preserveAspectRatio="none" />`,
@@ -271,10 +301,36 @@ export class MowMap extends LitElement {
     return svg`<path class="laps" clip-path="url(#clip-${clip})" d=${`${shape.laps}${shape.obstacleLaps}`} />`;
   }
 
-  private renderLabel({ zone, label, widthM }: AreaShape, order: number | undefined, mower?: Point) {
-    const at = toScreen(this.view, label);
-    const { x, y } = mower ? clearOf(at, mower, MOWER_CLEARANCE_PX) : at;
-    const showName = widthM * this.view.scale >= MIN_LABEL_WIDTH_PX;
+  /**
+   * Places each area's label clear of the mower. A name is left out where its area is too small or it
+   * would overlap a name already placed; selected areas go first, then bigger ones. Order badges always show.
+   */
+  private placeLabels(order: ReadonlyMap<number, number>, mower?: Point): PlacedLabel[] {
+    const placed: Box[] = [];
+    const selected = (shape: AreaShape) => Number(order.has(shape.zone.hash));
+    return [...this.areaShapes]
+      .sort((a, b) => selected(b) - selected(a) || b.zone.areaM2 - a.zone.areaM2)
+      .map((shape) => {
+        const at = toScreen(this.view, shape.label);
+        const { x, y } = mower ? clearOf(at, mower, MOWER_CLEARANCE_PX) : at;
+        const n = order.get(shape.zone.hash);
+        const halfWidth = (shape.zone.name.length * LABEL_CHAR_PX) / 2 + 4;
+        const textY = y + (n ? 9 : 0);
+        const box = {
+          x0: x - halfWidth,
+          x1: x + halfWidth,
+          y0: textY - LABEL_HEIGHT_PX / 2,
+          y1: textY + LABEL_HEIGHT_PX / 2,
+        };
+        const showName =
+          shape.widthM * this.view.scale >= MIN_LABEL_WIDTH_PX &&
+          !placed.some((other) => overlaps(other, box));
+        if (showName) placed.push(box);
+        return { zone: shape.zone, x, y, ...(n !== undefined && { order: n }), showName };
+      });
+  }
+
+  private renderLabel({ zone, x, y, order, showName }: PlacedLabel) {
     const badgeY = showName ? -12 : 0;
     return svg`<g class="label" aria-hidden="true" transform="translate(${x} ${y})">
       ${showName ? svg`<text class="name" y=${order ? 9 : 0}>${zone.name}</text>` : nothing}
@@ -293,16 +349,17 @@ export class MowMap extends LitElement {
   private renderMower(strings: MapStrings, { position, headingDeg = 0 }: Marker) {
     const { x, y } = toScreen(this.view, position);
     const image = this.mowerImageFailed ? undefined : this.mowerImage;
-    const size = MOWER_IMAGE_PX / (image?.fill ?? 1);
     return svg`<g class="mower" role="img" aria-label=${strings.mower} transform="translate(${x} ${y}) rotate(${headingDeg})">
-      ${
-        image
-          ? svg`<image href=${image.url} x=${-size / 2} y=${-size / 2} width=${size} height=${size} transform="rotate(${image.turnDeg})" @error=${() => {
-              this.mowerImageFailed = true;
-            }} />`
-          : svg`<path d="M0 -13L10 11L0 6L-10 11Z" />`
-      }
+      ${image ? this.renderMowerImage(image) : svg`<path d="M0 -13L10 11L0 6L-10 11Z" />`}
     </g>`;
+  }
+
+  /** The mower's picture at its real length on the map, but never too small to see. */
+  private renderMowerImage({ url, turnDeg, fill, lengthM }: MowerImage) {
+    const size = Math.max(MIN_MOWER_PX, lengthM * this.view.scale) / fill;
+    return svg`<image href=${url} x=${-size / 2} y=${-size / 2} width=${size} height=${size} transform="rotate(${turnDeg})" @error=${() => {
+      this.mowerImageFailed = true;
+    }} />`;
   }
 
   private renderButton(label: string, icon: string, action: () => void) {

@@ -391,25 +391,51 @@ describe("mow-planner-map", () => {
   it("draws the mower's picture turned to its heading, falling back to the arrow when it fails", async () => {
     const map = await renderMap({
       mower: { position: { x: 5, y: 5 }, headingDeg: 45 },
-      mowerImage: { url: "/a.webp", turnDeg: 180, fill: 0.5 },
+      mowerImage: { url: "/a.webp", turnDeg: 180, fill: 0.5, lengthM: 1 },
     });
     const marker = () => root(map).querySelector(".mower");
     const image = () => marker()?.querySelector("image");
     expect(marker()?.getAttribute("transform")).toMatch(/rotate\(45\)$/);
     expect(image()?.getAttribute("transform")).toBe("rotate(180)");
     expect(image()?.getAttribute("href")).toBe("/a.webp");
-    expect(image()?.getAttribute("width")).toBe("80");
     image()?.dispatchEvent(new Event("error"));
     await map.updateComplete;
     expect(image()).toBeNull();
     expect(marker()?.querySelector("path")).not.toBeNull();
 
-    map.mowerImage = { url: "/a.webp", turnDeg: 180, fill: 0.5 };
+    map.mowerImage = { url: "/a.webp", turnDeg: 180, fill: 0.5, lengthM: 1 };
     await map.updateComplete;
     expect(image()).toBeNull();
-    map.mowerImage = { url: "/b.png", turnDeg: 0, fill: 1 };
+    map.mowerImage = { url: "/b.png", turnDeg: 0, fill: 1, lengthM: 1 };
     await map.updateComplete;
     expect(image()?.getAttribute("href")).toBe("/b.png");
+  });
+
+  it("draws the mower to the map's scale, growing as the map zooms in but never too small to see", async () => {
+    const map = await renderMap(
+      {
+        mower: { position: { x: 5, y: 5 } },
+        mowerImage: { url: "/a.png", turnDeg: 0, fill: 0.5, lengthM: 4 },
+      },
+      [400, 300],
+    );
+    await settle(map);
+    const width = () => Number(root(map).querySelector(".mower image")?.getAttribute("width"));
+    const fitted = width();
+    expect(fitted).toBeGreaterThan(36);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame"] });
+    try {
+      root(map).querySelector<HTMLButtonElement>(`[aria-label="${strings.zoomIn}"]`)?.click();
+      await vi.advanceTimersByTimeAsync(1_000);
+      await map.updateComplete;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(width()).toBeGreaterThan(fitted * 1.2);
+
+    map.mowerImage = { url: "/a.png", turnDeg: 0, fill: 0.5, lengthM: 0.01 };
+    await settle(map);
+    expect(width()).toBe(36);
   });
 
   it("omits the mower marker when no position is known", async () => {
@@ -453,6 +479,27 @@ describe("mow-planner-map", () => {
     const badgeY = Number(label?.querySelector(".badge-bg")?.getAttribute("cy"));
     const badgeR = Number(label?.querySelector(".badge-bg")?.getAttribute("r"));
     expect(nameY - badgeY - badgeR).toBeGreaterThanOrEqual(8);
+  });
+
+  it("leaves out a name that would overlap another, keeping the selected area's", async () => {
+    const strips: MapModel = {
+      ...model,
+      bounds: { minX: -50, minY: -1.2, maxX: 50, maxY: 1.2 },
+      areas: [
+        { hash: 1, name: "Clothesline", outline: rect(-50, 0, 50, 1.2), areaM2: 120 },
+        { hash: 2, name: "Below clothesline", outline: rect(-50, -1, 50, 0), areaM2: 100 },
+      ],
+      obstacles: [],
+      channels: [],
+    };
+    const names = (map: MowMap) => [...root(map).querySelectorAll(".label .name")].map((n) => n.textContent);
+    const map = await renderMap({ model: strips }, [400, 300]);
+    await settle(map);
+    expect(names(map)).toEqual(["Clothesline"]);
+    map.selected = [2];
+    await settle(map);
+    expect(names(map)).toEqual(["Below clothesline"]);
+    expect(root(map).querySelectorAll(".label .badge")).toHaveLength(1);
   });
 
   it("draws the mower above the dock", async () => {

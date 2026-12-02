@@ -91,7 +91,12 @@ const cards: CardElement[] = params.has("status")
       .filter((id) => id.startsWith("lawn_mower."))
       .map((entity) => {
         const card = document.createElement(STATUS_CARD_TYPE) as CardElement;
-        card.setConfig({ type: `custom:${STATUS_CARD_TYPE}`, entity });
+        const slug = entity.slice("lawn_mower.".length);
+        card.setConfig({
+          type: `custom:${STATUS_CARD_TYPE}`,
+          entity,
+          presets: [`script.${slug}_front`, `script.${slug}_edges`],
+        });
         return card;
       })
   : [document.createElement(CARD_TYPE) as CardElement];

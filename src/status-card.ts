@@ -59,7 +59,7 @@ import {
 } from "./status-config";
 import { controlStyles } from "./styles";
 
-/** A confirmed action: mow one area, or end the running job. */
+/** A confirmed action: mow one area, run a preset script, or end the running job. */
 type Action =
   | {
       readonly kind: "mow";
@@ -67,6 +67,7 @@ type Action =
       readonly settings: MowSettings;
       readonly data: Record<string, unknown>;
     }
+  | { readonly kind: "preset"; readonly entity: string; readonly name: string }
   | { readonly kind: "cancel_job" };
 
 /** An area being planned, with the settings changed for this mow only. */
@@ -101,6 +102,31 @@ const PROGRESS_MS = 60_000;
 const PLAN_IDLE_MS = 90_000;
 const RING_RADIUS = 42;
 const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
+
+/** A script's name without the mower's name, which preset scripts are often named after. */
+function presetName(entity: HassEntity | undefined, mowerName: string): string | undefined {
+  const name = entity?.attributes.friendly_name;
+  if (typeof name !== "string") return undefined;
+  const full = name.trim();
+  const suffix = `(${mowerName.toLowerCase()})`;
+  const bare = full.toLowerCase().endsWith(suffix) ? full.slice(0, -suffix.length).trim() : full;
+  return bare || full;
+}
+
+const TIME_UNITS: readonly (readonly [Intl.RelativeTimeFormatUnit, number])[] = [
+  ["year", 365 * 86_400_000],
+  ["month", 30 * 86_400_000],
+  ["day", 86_400_000],
+  ["hour", 3_600_000],
+  ["minute", 60_000],
+];
+
+/** How long ago `iso` was, in its largest whole unit: "3 days ago". */
+function relativeTime(language: string | undefined, iso: string): string {
+  const ago = Date.now() - Date.parse(iso);
+  const [unit, size] = TIME_UNITS.find(([, ms]) => ago >= ms) ?? ["minute", 60_000];
+  return new Intl.RelativeTimeFormat(language, { numeric: "auto" }).format(-Math.floor(ago / size), unit);
+}
 
 const STAT_ICONS: Readonly<Record<StatKey, string>> = {
   blade_used_time: mdiSawBlade,
@@ -214,7 +240,8 @@ export class MowerStatusCard extends LitElement {
       this.picture = 0;
     }
     const tiles = this.config.stats?.map((tile) => ("entity" in tile ? hass.states[tile.entity] : undefined));
-    const snapshot = JSON.stringify([mower, status, tiles]);
+    const presets = this.config.presets?.map((preset) => hass.states[preset.entity]);
+    const snapshot = JSON.stringify([mower, status, tiles, presets]);
     if (snapshot === this.snapshot) return;
     this.snapshot = snapshot;
     this.mower = mower;
@@ -262,7 +289,7 @@ export class MowerStatusCard extends LitElement {
     if (this.request.status === "sent" && this.working) this.request = IDLE;
     // A job started elsewhere, or the mower dropped out, while the dialog was open.
     const { request } = this;
-    if (request.status === "confirming" && request.action.kind === "mow" && this.tapBlocker)
+    if (request.status === "confirming" && request.action.kind !== "cancel_job" && this.tapBlocker)
       this.closeDialog();
     if (request.status === "confirming" && request.action.kind === "cancel_job" && !this.working) {
       this.closeDialog();
@@ -425,12 +452,19 @@ export class MowerStatusCard extends LitElement {
     const { action } = request;
     this.request = { status: "sending", action };
     try {
-      if (action.kind === "mow") {
-        await startMow(hass, mower.entityId, action.data);
-      } else {
-        const button = status?.buttons.cancel_task;
-        if (!button) throw new Error("no cancel button");
-        await hass.callService("button", "press", {}, { entity_id: button }, true, false);
+      switch (action.kind) {
+        case "mow":
+          await startMow(hass, mower.entityId, action.data);
+          break;
+        case "preset":
+          // turn_on returns once the script starts, so the dialog isn't held for the whole mow.
+          await hass.callService("script", "turn_on", {}, { entity_id: action.entity }, true, false);
+          break;
+        case "cancel_job": {
+          const button = status?.buttons.cancel_task;
+          if (!button) throw new Error("no cancel button");
+          await hass.callService("button", "press", {}, { entity_id: button }, true, false);
+        }
       }
     } catch {
       this.request = { status: "failed", action };
@@ -523,16 +557,17 @@ export class MowerStatusCard extends LitElement {
     const showProgress = this.working && status.progress !== undefined;
     const value = showProgress ? status.progress : mower.battery;
     const fraction = Math.min(Math.max((value ?? 0) / 100, 0), 1);
-    const details = this.working
+    // Time left and battery are shown again by the readout on a wide card, so they're marked to hide there.
+    const details: (readonly [text: string, inReadout: boolean])[] = this.working
       ? [
           // Away from a job the integration names a state here ("Not working"), not a place.
-          mower.state === "mowing" ? status.location : undefined,
-          status.leftMin !== undefined && status.leftMin > 0
-            ? this.t("status.left", { minutes: this.num(status.leftMin) })
-            : undefined,
-          mower.battery !== undefined
-            ? this.t("mower.battery", { percent: this.num(mower.battery) })
-            : undefined,
+          ...(mower.state === "mowing" && status.location ? [[status.location, false] as const] : []),
+          ...(status.leftMin !== undefined && status.leftMin > 0
+            ? [[this.t("status.left", { minutes: this.num(status.leftMin) }), true] as const]
+            : []),
+          ...(mower.battery !== undefined
+            ? [[this.t("mower.battery", { percent: this.num(mower.battery) }), true] as const]
+            : []),
         ]
       : [];
     return html`
@@ -563,10 +598,19 @@ export class MowerStatusCard extends LitElement {
         <div class="headline">
           <h2>${this.config?.title ?? mower.name}</h2>
           <span class="pill"><span class="dot"></span>${this.stateLabel(key)}</span>
-          <p class="details">${details.filter(Boolean).join(" · ")}</p>
+          ${
+            details.length
+              ? html`<p class="details">
+                  ${details.map(
+                    ([text, inReadout]) =>
+                      html`<span class="detail ${inReadout ? "in-readout" : ""}">${text}</span>`,
+                  )}
+                </p>`
+              : nothing
+          }
           ${this.renderChips(mower, status)}
         </div>
-        ${this.renderReadout(status)}
+        ${this.renderReadout(mower, status)}
         ${
           this.pictures[this.picture]
             ? html`<img
@@ -583,16 +627,37 @@ export class MowerStatusCard extends LitElement {
     `;
   }
 
-  /** A big time-left readout for the space a wide card leaves beside the name. */
-  private renderReadout(status: MowerStatus): TemplateResult | typeof nothing {
-    const left = status.leftMin;
-    if (!this.working || left === undefined || left <= 0) return nothing;
-    const done = new Intl.DateTimeFormat(this.language, { hour: "numeric", minute: "2-digit" }).format(
-      Date.now() + left * 60_000,
-    );
-    return html`<div class="readout" aria-hidden="true">
-      <span class="readout-value">${this.num(left)}<small> min</small></span>
-      <span class="readout-label">${this.t("status.done_at", { time: done })}</span>
+  /**
+   * Time left and battery, large, for the space a wide card leaves beside the name; narrower cards
+   * show them in the details line instead.
+   */
+  private renderReadout(mower: Mower, status: MowerStatus): TemplateResult | typeof nothing {
+    const left = status.leftMin !== undefined && status.leftMin > 0 ? status.leftMin : undefined;
+    const { battery } = mower;
+    if (!this.working || (left === undefined && battery === undefined)) return nothing;
+    const done =
+      left !== undefined &&
+      new Intl.DateTimeFormat(this.language, { hour: "numeric", minute: "2-digit" }).format(
+        Date.now() + left * 60_000,
+      );
+    const level = battery === undefined ? "" : battery > 50 ? "high" : battery > 20 ? "mid" : "low";
+    return html`<div class="readout">
+      ${left === undefined ? nothing : html`<span class="readout-value">${this.num(left)}<small> min</small></span>`}
+      ${
+        battery === undefined
+          ? nothing
+          : html`<div
+              class="battery ${level}"
+              role="img"
+              aria-label=${this.t("mower.battery", { percent: this.num(battery) })}
+            >
+              <span class="battery-track"
+                ><span style="width: ${Math.min(Math.max(battery, 0), 100)}%"></span
+              ></span>
+              <span class="battery-value">${this.num(battery)}%</span>
+            </div>`
+      }
+      ${done ? html`<span class="readout-label">${this.t("status.done_at", { time: done })}</span>` : nothing}
     </div>`;
   }
 
@@ -645,7 +710,7 @@ export class MowerStatusCard extends LitElement {
                 }
                 .previews=${plan && this.preview ? [this.preview] : []}
                 .route=${plan ? undefined : this.progress}
-                .mower=${mowerMarker(mower, map)}
+                .mower=${mowerMarker(mower, map, this.config?.heading_offset)}
                 .mowerImage=${this.latestHass && modelTopView(this.latestHass, mower.entityId)}
                 .strings=${this.mapStrings}
                 .note=${hint}
@@ -949,6 +1014,7 @@ export class MowerStatusCard extends LitElement {
     }
     return html`
       <div class="controls">${controls}</div>
+      ${this.renderPresets(mower)}
       ${
         this.controlError
           ? html`<p class="error" role="alert">${this.t("control.failed", { name: mower.name })}</p>`
@@ -964,12 +1030,51 @@ export class MowerStatusCard extends LitElement {
     `;
   }
 
+  /** The configured scripts as buttons; each asks first, and none runs while the mower can't take a mow. */
+  private renderPresets(mower: Mower): TemplateResult | typeof nothing {
+    const presets = this.config?.presets;
+    const hass = this.latestHass;
+    if (!presets?.length) return nothing;
+    const blocked = Boolean(this.tapBlocker) || this.request.status !== "idle" || Boolean(this.pending);
+    return html`<section class="presets" aria-labelledby="presets-title">
+      <h3 id="presets-title">${this.t("presets.title")}</h3>
+      <ul>
+        ${presets.map((preset) => {
+          const entity = hass?.states[preset.entity];
+          const name = preset.name ?? presetName(entity, mower.name) ?? preset.entity;
+          const last = entity?.attributes.last_triggered;
+          return html`<li>
+            <button
+              class="preset"
+              ?disabled=${blocked || !entity || OFFLINE_STATES.includes(entity.state)}
+              @click=${() => {
+                this.confirm({ kind: "preset", entity: preset.entity, name });
+              }}
+            >
+              ${
+                preset.icon
+                  ? html`<ha-icon class="icon" .icon=${preset.icon}></ha-icon>`
+                  : html`<ha-state-icon class="icon" .hass=${hass} .stateObj=${entity}></ha-state-icon>`
+              }
+              <span class="preset-name">${name}</span>
+              ${
+                typeof last === "string"
+                  ? html`<span class="preset-last">${relativeTime(this.language, last)}</span>`
+                  : nothing
+              }
+            </button>
+          </li>`;
+        })}
+      </ul>
+    </section>`;
+  }
+
   private renderDialog(mower: Mower, status: MowerStatus): TemplateResult {
     const { request } = this;
     const action = "action" in request ? request.action : undefined;
     const sending = request.status === "sending";
     const armed = request.status === "confirming" && request.armed;
-    const asleep = action?.kind === "mow" && status.asleep;
+    const asleep = action !== undefined && action.kind !== "cancel_job" && status.asleep;
     return html`
       <dialog
         aria-labelledby="dialog-title"
@@ -983,16 +1088,19 @@ export class MowerStatusCard extends LitElement {
         ${
           action?.kind === "mow"
             ? this.renderMowBody(mower, action.area, action.settings)
-            : action
-              ? html`<h3 id="dialog-title">${this.t("cancel_job.title")}</h3>
-                  <p>${this.t("cancel_job.body", { name: mower.name })}</p>`
-              : nothing
+            : action?.kind === "preset"
+              ? html`<h3 id="dialog-title">${this.t("preset.title", { name: action.name })}</h3>
+                  <p>${this.t("preset.body", { name: mower.name })}</p>`
+              : action
+                ? html`<h3 id="dialog-title">${this.t("cancel_job.title")}</h3>
+                    <p>${this.t("cancel_job.body", { name: mower.name })}</p>`
+                : nothing
         }
         ${asleep ? html`<p class="warning">${this.t("mow.asleep", { name: mower.name })}</p>` : nothing}
         ${
           request.status === "failed"
             ? html`<p class="error" role="alert">
-                ${this.t(action?.kind === "mow" ? "start.failed" : "control.failed", { name: mower.name })}
+                ${this.t(action?.kind === "cancel_job" ? "control.failed" : "start.failed", { name: mower.name })}
               </p>`
             : nothing
         }
@@ -1303,8 +1411,68 @@ export class MowerStatusCard extends LitElement {
         color: var(--secondary-text-color, #727272);
         font-size: var(--ha-font-size-s, 12px);
       }
-      .details:empty {
-        display: none;
+      .detail + .detail::before {
+        content: " · ";
+      }
+      .presets h3 {
+        margin: 4px 0 8px;
+        font-size: var(--ha-font-size-s, 12px);
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--secondary-text-color, #727272);
+      }
+      .presets ul {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+        gap: 8px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .presets li {
+        display: grid;
+      }
+      .preset {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        grid-template-areas: "icon name" "icon last";
+        column-gap: 10px;
+        align-items: center;
+        min-height: 56px;
+        padding: 8px 12px;
+        border: 0;
+        border-radius: var(--mmp-radius);
+        background: var(--mmp-surface);
+        font: inherit;
+        color: inherit;
+        text-align: start;
+        cursor: pointer;
+        transition:
+          background-color 0.15s ease,
+          transform 0.1s ease;
+      }
+      .preset:not(:disabled):active {
+        transform: scale(0.97);
+        background: color-mix(in srgb, var(--state-color) 18%, var(--mmp-surface));
+      }
+      .preset:disabled {
+        cursor: default;
+        opacity: 0.45;
+      }
+      .preset .icon {
+        grid-area: icon;
+        color: var(--state-color);
+        --mdc-icon-size: 24px;
+      }
+      .preset-name {
+        grid-area: name;
+        font-weight: 600;
+      }
+      .preset-last {
+        grid-area: last;
+        font-size: var(--ha-font-size-s, 12px);
+        color: var(--secondary-text-color, #727272);
       }
       .chips {
         display: flex;
@@ -1781,6 +1949,47 @@ export class MowerStatusCard extends LitElement {
         }
         .readout-label {
           color: var(--secondary-text-color, #727272);
+        }
+        .detail.in-readout {
+          display: none;
+        }
+        .battery {
+          --battery-color: var(--success-color, #43a047);
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          justify-self: stretch;
+          min-width: 140px;
+          margin: 8px 0 4px;
+          text-shadow: none;
+        }
+        .battery.mid {
+          --battery-color: var(--warning-color, #ffa600);
+        }
+        .battery.low {
+          --battery-color: var(--error-color, #db4437);
+        }
+        .battery-track {
+          flex: 1;
+          height: 8px;
+          border-radius: 4px;
+          background: color-mix(in srgb, var(--battery-color) 22%, transparent);
+          overflow: hidden;
+        }
+        .battery-track span {
+          display: block;
+          height: 100%;
+          border-radius: inherit;
+          background: var(--battery-color);
+          transition:
+            width 0.6s ease,
+            background-color 0.6s ease;
+        }
+        .battery-value {
+          font-size: var(--ha-font-size-s, 12px);
+          font-weight: 600;
+          font-variant-numeric: tabular-nums;
+          color: var(--battery-color);
         }
         .body {
           grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr);

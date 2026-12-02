@@ -405,6 +405,20 @@ export function demoHass(options: DemoOptions): HomeAssistant {
   let states: Record<string, HassEntity> = Object.fromEntries(
     pairs.map(([entity]) => [entity.entity_id, { ...entity, ...options.saved?.[entity.entity_id] }]),
   );
+  // Preset scripts for the mower card's `presets`, named after their mower the way people name them.
+  for (const mower of mowers) {
+    for (const [key, name, last] of [
+      ["front", "Front lawn", new Date(Date.now() - 6 * 3_600_000).toISOString()],
+      ["edges", "Edges only", undefined],
+    ] as const) {
+      const entity_id = `script.${mower.slug}_${key}`;
+      states[entity_id] = {
+        entity_id,
+        state: "off",
+        attributes: { friendly_name: `${name} (${mower.name})`, ...(last && { last_triggered: last }) },
+      };
+    }
+  }
   /** Applies what an entity service would store, refusing what Home Assistant would refuse. */
   const store = (domain: string, service: string, entityId: string, data: Record<string, unknown>) => {
     const entity = states[entityId];

@@ -181,6 +181,21 @@ describe("config", () => {
     expect(normalizeStatusConfig({ type: "x" })).toEqual({ type: "x", show_map: true, show_image: true });
     expect(() => normalizeStatusConfig({ entity: "sensor.x" })).toThrow(/lawn_mower/);
   });
+
+  it("reads presets as script ids or objects, and a heading offset in degrees", () => {
+    expect(
+      normalizeStatusConfig({
+        presets: ["script.a", { entity: "script.b", name: "B", icon: "mdi:grass" }],
+        heading_offset: 43,
+      }),
+    ).toMatchObject({
+      presets: [{ entity: "script.a" }, { entity: "script.b", name: "B", icon: "mdi:grass" }],
+      heading_offset: 43,
+    });
+    expect(() => normalizeStatusConfig({ presets: ["switch.a"] })).toThrow(/script/);
+    expect(() => normalizeStatusConfig({ presets: "script.a" })).toThrow(/list/);
+    expect(() => normalizeStatusConfig({ heading_offset: 270 })).toThrow(/heading_offset/);
+  });
 });
 
 describe("status", () => {
@@ -636,7 +651,12 @@ describe("map picture", () => {
   const ASSETS = "/hacsfiles/ha-mammotion-assets/dist/assets";
 
   it("gives the map the model's own photo from above", async () => {
-    expect(await top("Luba-MSQ3AV84")).toEqual({ url: `${ASSETS}/car_434.png`, turnDeg: 0, fill: 1 });
+    expect(await top("Luba-MSQ3AV84")).toEqual({
+      url: `${ASSETS}/car_434.png`,
+      turnDeg: 0,
+      fill: 0.9,
+      lengthM: 0.65,
+    });
     expect((await top("Yuka-MNTXVHBE"))?.url).toBe(`${ASSETS}/car_yuka_new.png`);
   });
 
@@ -644,7 +664,8 @@ describe("map picture", () => {
     expect(await top("Luba-MN1234")).toEqual({
       url: `${ASSETS}/map/dc_newui_icon_map_luba2.webp`,
       turnDeg: 180,
-      fill: 0.6,
+      fill: 0.55,
+      lengthM: 0.65,
     });
     expect(await top("Mower")).toBeUndefined();
   });
@@ -658,5 +679,127 @@ describe("offline picture", () => {
     expect(root(card).querySelector("img")?.getAttribute("src")).toMatch(
       /dc_bg_main_car_yuka_mn_offline\.webp$/,
     );
+  });
+});
+
+describe("presets", () => {
+  const FRONT_PRESET = "script.front_lawn_luba";
+  const EDGES_PRESET = "script.edges_luba";
+  const withPresets = (respond: Responder = withMap) =>
+    hassWith(
+      [
+        ...statusEntities(),
+        {
+          entity_id: FRONT_PRESET,
+          state: "off",
+          attributes: { friendly_name: "Front Lawn (Luba) ", last_triggered: "2026-12-01T12:00:00Z" },
+        },
+        { entity_id: EDGES_PRESET, state: "off", attributes: { friendly_name: "Edges" } },
+      ],
+      respond,
+    );
+  const config = { presets: [FRONT_PRESET, { entity: EDGES_PRESET, name: "Just the edges" }] };
+  const presets = (card: MowerStatusCard) => [...root(card).querySelectorAll<HTMLButtonElement>(".preset")];
+  const presetAt = (card: MowerStatusCard, index: number) => {
+    const button = presets(card)[index];
+    if (!button) throw new Error(`no preset ${index}`);
+    return button;
+  };
+
+  beforeEach(() => {
+    vi.setSystemTime(new Date("2026-12-02T12:00:00Z"));
+  });
+
+  it("shows each script by name without the mower's, with when it last ran", async () => {
+    const card = await mount(withPresets(), config);
+    expect(presets(card).map((b) => b.textContent.replace(/\s+/g, " ").trim())).toEqual([
+      "Front Lawn yesterday",
+      "Just the edges",
+    ]);
+  });
+
+  it("runs the script once after the confirm, then waits for the job", async () => {
+    const hass = withPresets();
+    const card = await mount(hass, config);
+    await click(card, presetAt(card, 0));
+    const dialog = dialogOf(card);
+    if (!dialog) throw new Error("no dialog");
+    expect(dialog.textContent).toContain("Run Front Lawn?");
+    await arm(card);
+    await click(card, buttonNamed(dialog, "Start now"));
+    expect(calls(hass, "turn_on")).toEqual([
+      expect.objectContaining({ domain: "script", target: { entity_id: FRONT_PRESET } }),
+    ]);
+    expect(calls(hass, "press")).toEqual([]);
+    expect(dialog.open).toBe(false);
+    expect(presets(card).every((b) => b.disabled)).toBe(true);
+  });
+
+  it("can't be run while the mower is busy", async () => {
+    const card = await mount(mowing(withPresets()), config);
+    expect(presets(card).every((b) => b.disabled)).toBe(true);
+  });
+
+  it("offers Wake up instead when the mower is asleep", async () => {
+    const hass = asleep(withPresets());
+    const card = await mount(hass, config);
+    await click(card, presetAt(card, 0));
+    const dialog = dialogOf(card);
+    if (!dialog) throw new Error("no dialog");
+    expect(dialog.textContent).toContain("Luba is asleep");
+    expect(() => buttonNamed(dialog, "Start now")).toThrow();
+    expect(calls(hass, "turn_on")).toEqual([]);
+  });
+
+  it("keeps the question open with the failure when the script is refused", async () => {
+    const hass = withPresets((service, call) =>
+      service === "turn_on" ? serviceError("no") : withMap(service, call),
+    );
+    const card = await mount(hass, config);
+    await click(card, presetAt(card, 1));
+    await arm(card);
+    const dialog = dialogOf(card);
+    if (!dialog) throw new Error("no dialog");
+    await click(card, buttonNamed(dialog, "Start now"));
+    expect(dialog.open).toBe(true);
+    expect(dialog.textContent).toContain("Couldn't start mowing");
+  });
+});
+
+describe("readout", () => {
+  const working = (battery: string) =>
+    next(
+      mowing(
+        hassWith([
+          ...statusEntities(),
+          on("left_time", "sensor.luba_left", "16", { unit_of_measurement: "min" }),
+        ]),
+      ),
+      { "sensor.luba_battery": { state: battery } },
+    );
+
+  it("shows time left and battery large, as a bar coloured by level, and marks the details it repeats", async () => {
+    const card = await mount(working("70"));
+    const readout = root(card).querySelector(".readout");
+    expect(readout?.textContent).toContain("16 min");
+    expect(readout?.querySelector(".battery")?.getAttribute("aria-label")).toBe("70% battery");
+    expect(readout?.querySelector(".battery")?.classList.contains("high")).toBe(true);
+    const repeated = [...root(card).querySelectorAll(".detail.in-readout")].map((d) => d.textContent);
+    expect(repeated).toEqual(["16 min left", "70% battery"]);
+    expect(root(card).querySelector(".detail:not(.in-readout)")?.textContent).toBe("Front");
+
+    card.hass = working("15");
+    await settle(card);
+    expect(root(card).querySelector(".battery")?.classList.contains("low")).toBe(true);
+  });
+});
+
+describe("heading offset", () => {
+  it("turns the mower's reported heading on the map", async () => {
+    const hass = next(hassWith(), {
+      "device_tracker.luba": { attributes: { latitude: ORIGIN.lat, longitude: ORIGIN.lon, direction: 100 } },
+    });
+    expect(mapOf(await mount(hass))?.mower?.headingDeg).toBe(100);
+    expect(mapOf(await mount(hass, { heading_offset: 43 }))?.mower?.headingDeg).toBe(143);
   });
 });

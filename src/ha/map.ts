@@ -7,13 +7,20 @@ import type { HomeAssistant } from "./types";
 export type MapState =
   { readonly status: "loading" | "empty" | "error" } | { readonly status: "ready"; readonly model: MapModel };
 
-/** The switches name unnamed areas differently from the map; the switches are what the user knows. */
+/**
+ * Names areas as their switches do, since the switches are what the user knows and they name unnamed
+ * areas differently from the map. A switch named after the map's name plus a prefix, such as
+ * "Area Front Lawn", keeps the map's shorter name.
+ */
 function withSwitchNames(model: MapModel, switches: readonly AreaSwitch[]): MapModel {
   const names = new Map(switches.map((area) => [area.hash, area.name]));
-  return {
-    ...model,
-    areas: model.areas.map((zone) => ({ ...zone, name: names.get(zone.hash) ?? zone.name })),
+  const nameOf = (zone: MapModel["areas"][number]) => {
+    const name = names.get(zone.hash);
+    return name === undefined || (zone.name && name.toLowerCase().endsWith(zone.name.toLowerCase()))
+      ? zone.name
+      : name;
   };
+  return { ...model, areas: model.areas.map((zone) => ({ ...zone, name: nameOf(zone) })) };
 }
 
 /** Fetches and projects the mower's map; never rejects. */
@@ -38,12 +45,12 @@ export function projectLines(geojson: FeatureCollection, origin: MapModel["origi
   });
 }
 
-/** The mower's position as a map marker, once both are known. */
-export function mowerMarker(mower: Mower | undefined, map: MapState): Marker | undefined {
+/** The mower's position as a map marker, once both are known; \`headingOffset\` turns its reported heading. */
+export function mowerMarker(mower: Mower | undefined, map: MapState, headingOffset = 0): Marker | undefined {
   const position = mower?.position;
   if (!position || map.status !== "ready") return undefined;
   return {
     position: projectPosition(map.model.origin, position.lon, position.lat),
-    ...(position.headingDeg !== undefined && { headingDeg: position.headingDeg }),
+    ...(position.headingDeg !== undefined && { headingDeg: position.headingDeg + headingOffset }),
   };
 }
