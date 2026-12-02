@@ -215,7 +215,7 @@ const MOWERS: readonly DemoMower[] = [
     slug: "yuka",
     name: "Yuka",
     model: "Yuka 1500",
-    state: "docked",
+    state: "unknown",
     battery: 100,
     position: [-21, -14.4],
     spacing: [20, 35, 25],
@@ -229,6 +229,64 @@ const MOWERS: readonly DemoMower[] = [
 ];
 
 const LAPS = ["none", "one", "two", "three", "four"];
+
+/** The area of the mower's running job, by its outline's name. */
+const jobAreaName = (mower: DemoMower): string | undefined => {
+  const [hash] = (mower.runningJob?.areas as number[] | undefined) ?? [];
+  const area = mower.features.find((feature) => feature.properties?.hash === hash);
+  return area?.properties?.Name as string | undefined;
+};
+
+/** The sensors and buttons the status card reads: [translation key, domain, state, attributes]. */
+function statusEntities(mower: DemoMower): [string | undefined, string, string, Record<string, unknown>][] {
+  const working = mower.runningJob !== null;
+  // The last mower dozes on its dock, to show the asleep look.
+  const asleep = mower.slug === "yuka";
+  return [
+    ["activity_mode", "sensor", asleep ? "MODE_SLEEPING" : "MODE_READY", {}],
+    [
+      undefined,
+      "binary_sensor",
+      mower.state === "docked" && !asleep ? "on" : "off",
+      { device_class: "battery_charging" },
+    ],
+    ["rain_detected", "binary_sensor", "off", {}],
+    ["progress", "sensor", working ? "38" : "0", { unit_of_measurement: "%" }],
+    ["left_time", "sensor", working ? "47" : "0", { unit_of_measurement: "min" }],
+    ["work_area", "sensor", jobAreaName(mower) ?? "Dock", {}],
+    ["blade_used_time", "sensor", working ? "103.2" : "41.7", { unit_of_measurement: "h" }],
+    ["blade_used_warn_time", "sensor", "100", { unit_of_measurement: "h" }],
+    ["maintenance_distance", "sensor", "214.6", { unit_of_measurement: "km" }],
+    ["maintenance_work_time", "sensor", "312", { unit_of_measurement: "h" }],
+    ["gps_stars", "sensor", "31", {}],
+    ["positioning_mode", "sensor", "Fix", {}],
+    ["wifi_rssi", "sensor", "-48", { unit_of_measurement: "dBm" }],
+    ["wake_up", "button", "unknown", {}],
+    ["cancel_task", "button", "unknown", {}],
+  ];
+}
+
+/** The ground a mowing demo mower has covered: passes over the lower part of its job's area. */
+function coveredSoFar(mower: DemoMower): FeatureCollection | Record<string, never> {
+  const ring = RINGS.get(jobAreaName(mower) ?? "");
+  if (!ring) return {};
+  const xs = ring.map(([x]) => x);
+  const ys = ring.map(([, y]) => y);
+  const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const passes = Math.floor(((maxY - minY) * 0.4) / 0.4);
+  const zigzag = Array.from({ length: passes }, (_, i) => {
+    const y = minY + 0.3 + i * 0.4;
+    return i % 2
+      ? [[maxX - 0.3, y] as const, [minX + 0.3, y] as const]
+      : [[minX + 0.3, y] as const, [maxX - 0.3, y] as const];
+  }).flat();
+  return {
+    type: "FeatureCollection",
+    features: [
+      { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: zigzag.map(lonLat) } },
+    ],
+  };
+}
 
 /** `old` stands for an integration before 0.6.25: no running-job attributes and no area order. */
 function mowerEntities(mower: DemoMower, old: boolean): [HassEntity, EntityRegistryDisplayEntry][] {
@@ -255,6 +313,7 @@ function mowerEntities(mower: DemoMower, old: boolean): [HassEntity, EntityRegis
   return [
     entity(`lawn_mower.${mower.slug}`, undefined, mower.state, {
       friendly_name: mower.name,
+      supported_features: 15,
       ...(!old && { running_job: mower.runningJob, running_job_modifiable: mower.runningJob !== null }),
     }),
     entity(`device_tracker.${mower.slug}`, "device_tracker", "home", {
@@ -266,6 +325,9 @@ function mowerEntities(mower: DemoMower, old: boolean): [HassEntity, EntityRegis
       device_class: "battery",
       unit_of_measurement: "%",
     }),
+    ...statusEntities(mower).map(([key, domain, state, attributes]) =>
+      entity(`${domain}.${mower.slug}_${key ?? "charging"}`, key, state, attributes),
+    ),
     select("channel_mode", "single_grid", ["single_grid", "double_grid", "segment_grid", "no_grid"]),
     select("cutting_angle_mode", "relative_angle", mower.angleModes),
     select("mowing_laps", "one", LAPS),
@@ -416,6 +478,14 @@ export function demoHass(options: DemoOptions): HomeAssistant {
     states = { ...states, ...changed };
     options.onChange?.(build(), changed);
   };
+  /** What a lawn_mower service would do to the mower's state. */
+  const setState = (mowerId: string, state: string) => {
+    const entity = states[mowerId];
+    if (!entity) return;
+    const changed = { [mowerId]: { ...entity, state } };
+    states = { ...states, ...changed };
+    options.onChange?.(build(), changed);
+  };
   const build = (): HomeAssistant => ({ ...base, states });
   const base: Omit<HomeAssistant, "states"> = {
     entities: Object.fromEntries(pairs.map(([, entry]) => [entry.entity_id, entry])),
@@ -431,9 +501,13 @@ export function demoHass(options: DemoOptions): HomeAssistant {
     translationMetadata: { translations: { he: { isRTL: true }, ar: { isRTL: true } } },
     services: {
       mammotion: Object.fromEntries(
-        ["get_geojson", "start_mow", "modify_running_job", ...(options.old ? [] : ["plan_route"])].map(
-          (name) => [name, {}],
-        ),
+        [
+          "get_geojson",
+          "get_mow_progress_geojson",
+          "start_mow",
+          "modify_running_job",
+          ...(options.old ? [] : ["plan_route"]),
+        ].map((name) => [name, {}]),
       ),
     },
     callService: async (domain, service, data = {}, target) => {
@@ -460,6 +534,21 @@ export function demoHass(options: DemoOptions): HomeAssistant {
         setTimeout(() => {
           startJob(`lawn_mower.${mower.slug}`, data);
         }, 2000);
+        return {};
+      }
+      if (service === "get_mow_progress_geojson") {
+        return {
+          response:
+            mower && ACTIVE.includes(states[`lawn_mower.${mower.slug}`]?.state ?? "")
+              ? coveredSoFar(mower)
+              : {},
+        };
+      }
+      if (domain === "lawn_mower" && typeof target?.entity_id === "string") {
+        const next = (
+          { pause: "paused", start_mowing: "mowing", dock: "returning" } as Record<string, string>
+        )[service];
+        if (next) setState(target.entity_id, next);
         return {};
       }
       if (service !== "get_geojson") return {};

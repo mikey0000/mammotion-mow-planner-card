@@ -1,4 +1,3 @@
-import type { FeatureCollection } from "geojson";
 import {
   mdiAlertOutline,
   mdiBattery,
@@ -19,9 +18,8 @@ import { CARD_TYPE, configForm, normalizeConfig, stubConfig, type CardConfig } f
 import { defineOnce } from "./define";
 import { plannedDirections } from "./geo/direction";
 import { previewArea } from "./geo/preview";
-import { projectMap, projectPosition } from "./geo/project";
+import { loadMap, mowerMarker, projectLines, type MapState } from "./ha/map";
 import {
-  fetchMap,
   findMowers,
   modifyJobData,
   modifyRunningJob,
@@ -40,14 +38,11 @@ import {
 import type { HomeAssistant } from "./ha/types";
 import { CoalescingWriter } from "./ha/writer";
 import { isRtl, localize, type StringKey } from "./localize";
-import type { AreaPreview, MapModel, Marker, MowSettings, Point, SettingName } from "./model";
+import type { AreaPreview, MowSettings, Point, SettingName } from "./model";
 import { controlStyles } from "./styles";
 
 const STEPS = ["areas", "settings", "review"] as const;
 type Step = (typeof STEPS)[number];
-
-type MapState =
-  { readonly status: "loading" | "empty" | "error" } | { readonly status: "ready"; readonly model: MapModel };
 
 /** `start` a new job, plan a `route` without mowing, plan to learn the `optimal` direction, or `modify` the running job. */
 type PlanKind = "start" | "route" | "optimal" | "modify";
@@ -107,23 +102,6 @@ const SETTING_LABELS: Readonly<Record<SettingName, StringKey>> = {
   cutEdges: "settings.cut_edges",
   dumpInterval: "settings.dump_interval",
 };
-
-/** The switches name unnamed areas differently from the map; the switches are what the user knows. */
-function withSwitchNames(model: MapModel, switches: readonly AreaSwitch[]): MapModel {
-  const names = new Map(switches.map((area) => [area.hash, area.name]));
-  return {
-    ...model,
-    areas: model.areas.map((zone) => ({ ...zone, name: names.get(zone.hash) ?? zone.name })),
-  };
-}
-
-/** The planned route's lines in the map frame. */
-const routeLines = (route: FeatureCollection, origin: MapModel["origin"]): (readonly Point[])[] =>
-  route.features.flatMap(({ geometry }) =>
-    geometry.type === "LineString"
-      ? [geometry.coordinates.map(([lon = 0, lat = 0]) => projectPosition(origin, lon, lat))]
-      : [],
-  );
 
 const NO_DIRECTIONS: ReadonlyMap<number, number> = new Map();
 
@@ -383,8 +361,8 @@ export class MowPlannerCard extends LitElement {
 
   private async loadMap(refresh = false): Promise<void> {
     const { mowerId, latestHass: hass } = this;
-    const areas = this.mower?.areas;
-    if (!mowerId || !hass || !areas || !this.mower?.supported) return;
+    const { mower } = this;
+    if (!mowerId || !hass || !mower?.supported) return;
     const loaded = refresh ? undefined : this.loadedMaps.get(mowerId);
     if (refresh) this.forgetDirections(mowerId);
     if (loaded) {
@@ -393,14 +371,7 @@ export class MowPlannerCard extends LitElement {
     }
     const load = ++this.latestMapLoad;
     this.map = { status: "loading" };
-    let map: MapState;
-    try {
-      const geojson = await fetchMap(hass, mowerId);
-      const model = geojson && projectMap(geojson);
-      map = model ? { status: "ready", model: withSwitchNames(model, areas) } : { status: "empty" };
-    } catch {
-      map = { status: "error" };
-    }
+    const map = await loadMap(hass, mower);
     if (map.status === "ready") this.loadedMaps.set(mowerId, map);
     if (load === this.latestMapLoad) this.map = map;
   }
@@ -590,7 +561,7 @@ export class MowPlannerCard extends LitElement {
     let lines: (readonly Point[])[] = [];
     let message: string | undefined;
     try {
-      lines = routeLines(await planRoute(hass, mowerId, plan.data), model.origin);
+      lines = projectLines(await planRoute(hass, mowerId, plan.data), model.origin);
     } catch (error) {
       message = (error instanceof Error && error.message) || undefined;
     }
@@ -627,15 +598,6 @@ export class MowPlannerCard extends LitElement {
           this.t("map.area_label", { name, size: this.num(areaM2) }),
           ...(order ? [this.t("map.area_selected", { order })] : []),
         ].join(", "),
-    };
-  }
-
-  private get mowerMarker(): Marker | undefined {
-    const position = this.mower?.position;
-    if (!position || this.map.status !== "ready") return undefined;
-    return {
-      position: projectPosition(this.map.model.origin, position.lon, position.lat),
-      ...(position.headingDeg !== undefined && { headingDeg: position.headingDeg }),
     };
   }
 
@@ -791,9 +753,10 @@ export class MowPlannerCard extends LitElement {
       <div class="map">
         <mow-planner-map
           .model=${map.model}
+          .background=${this.config?.background}
           .selected=${this.selectedAreas.map((area) => area.hash)}
           .previews=${this.previews}
-          .mower=${this.mowerMarker}
+          .mower=${mowerMarker(this.mower, this.map)}
           .route=${this.route.status === "ready" ? this.route.lines : undefined}
           .strings=${this.mapStrings}
           .note=${approximate ? this.t("preview.approximate") : undefined}

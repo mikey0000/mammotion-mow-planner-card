@@ -64,6 +64,14 @@ export function projectPosition(origin: MapModel["origin"], lon: number, lat: nu
   };
 }
 
+/** The longitude and latitude of a point in the local map, the inverse of `projectPosition`. */
+export function unprojectPoint(origin: MapModel["origin"], { x, y }: Point): LonLat {
+  return [
+    origin.lon + x / (RAD * EARTH_RADIUS_M * Math.cos(origin.lat * RAD)),
+    origin.lat + y / (RAD * EARTH_RADIUS_M),
+  ];
+}
+
 function geometryCoordinates(f: Feature): unknown {
   return (f.geometry as { coordinates?: unknown }).coordinates;
 }

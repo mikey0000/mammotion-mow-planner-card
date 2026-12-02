@@ -594,12 +594,16 @@ describe("mow-planner-map", () => {
   it.each([
     ["in", -100, 1.2, 1.25],
     ["out", 100, 1 / 1.25, 1 / 1.2],
-  ])("zooms %s by about a fifth per wheel notch, about the cursor", async (_, deltaY, min, max) => {
+  ])("zooms %s by about a fifth per Ctrl+wheel notch, about the cursor", async (_, deltaY, min, max) => {
     const map = await renderMap({}, [400, 300]);
     const [dx, dy] = translation(root(map).querySelector(".dock"));
-    const wheel = new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true });
+    const wheel = new WheelEvent("wheel", { deltaY, ctrlKey: true, bubbles: true, cancelable: true });
     // happy-dom's WheelEvent ignores the MouseEvent coordinates in its init dictionary.
-    Object.defineProperties(wheel, { clientX: { value: 100 }, clientY: { value: 80 } });
+    Object.defineProperties(wheel, {
+      clientX: { value: 100 },
+      clientY: { value: 80 },
+      ctrlKey: { value: true },
+    });
     svgOf(map).dispatchEvent(wheel);
     await settle(map);
 
@@ -609,6 +613,67 @@ describe("mow-planner-map", () => {
     expect(factor).toBeGreaterThan(min);
     expect(factor).toBeLessThan(max);
     expect((y - 80) / (dy - 80)).toBeCloseTo(factor, 6);
+  });
+
+  it("shows the whole map again a minute after the view was last moved", async () => {
+    const map = await renderMap({}, [400, 300]);
+    const fitted = translation(root(map).querySelector(".dock"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame"] });
+    const wait = async (ms: number) => {
+      await vi.advanceTimersByTimeAsync(ms);
+      await map.updateComplete;
+    };
+    try {
+      const zoomIn = root(map).querySelector<HTMLButtonElement>(`[aria-label="${strings.zoomIn}"]`);
+      zoomIn?.click();
+      await wait(30_000);
+      zoomIn?.click();
+      await wait(59_000);
+      expect(translation(root(map).querySelector(".dock"))).not.toEqual(fitted);
+      await wait(1_100);
+      expect(translation(root(map).querySelector(".dock"))).toEqual(fitted);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("draws imagery tiles under the map, nudged by the background's offset and rotation", async () => {
+    const background = {
+      url: "/tiles/{z}/{x}/{y}.png",
+      zoom: 20,
+      offset: [1.5, -2] as const,
+      rotation: 3,
+      opacity: 0.9,
+    };
+    const map = await renderMap({ background });
+    const svgEl = svgOf(map);
+    const layer = root(map).querySelector(".viewport > .tiles");
+    const images = [...root(map).querySelectorAll(".tiles image")];
+    expect(svgEl.classList.contains("imagery")).toBe(true);
+    // The first thing drawn, so everything else sits on top.
+    expect(root(map).querySelector(".viewport > :not(defs)")).toBe(layer);
+    expect(layer?.getAttribute("transform")).toBe("translate(1.5 2) rotate(-3)");
+    expect(images.length).toBeGreaterThan(1);
+    for (const image of images) expect(image.getAttribute("href")).toMatch(/^\/tiles\/20\/\d+\/\d+\.png$/);
+    // Tiles tile: neighbouring hrefs differ by one column or row.
+    const columns = new Set(images.map((image) => image.getAttribute("href")?.split("/")[3]));
+    const rows = new Set(images.map((image) => image.getAttribute("href")?.split("/")[4]));
+    expect(columns.size * rows.size).toBe(images.length);
+
+    map.background = undefined;
+    await map.updateComplete;
+    expect(root(map).querySelector(".tiles")).toBeNull();
+    expect(svgEl.classList.contains("imagery")).toBe(false);
+  });
+
+  it("leaves a plain wheel to scroll the page", async () => {
+    const map = await renderMap({}, [400, 300]);
+    const before = translation(root(map).querySelector(".dock"));
+    const wheel = new WheelEvent("wheel", { deltaY: -100, bubbles: true, cancelable: true });
+    svgOf(map).dispatchEvent(wheel);
+    await settle(map);
+    expect(wheel.defaultPrevented).toBe(false);
+    expect(translation(root(map).querySelector(".dock"))).toEqual(before);
   });
 
   it.each([
