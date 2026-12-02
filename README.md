@@ -1,6 +1,6 @@
 # Mammotion Mow Planner Card
 
-A Home Assistant dashboard card for the [Mammotion integration](https://github.com/mikey0000/Mammotion-HA). Pick the areas to mow on the map, set the pattern, and see what the mow will look like before you start it.
+A Home Assistant dashboard card for the [Mammotion integration](https://github.com/mikey0000/Mammotion-HA). Pick the areas to mow on the map, set the pattern, and see what the mow will look like before you start it. The same file adds a [Mower card](#mower-card): one mower's live status, map, stats and controls.
 
 ![The planner on a desktop dashboard: map with mown bands, pattern settings and the angle dial](docs/planner-desktop.png)
 
@@ -24,9 +24,13 @@ After **Start now** the card shows that the job was sent, with **Start mowing** 
 
 ### HACS
 
-1. HACS → ⋮ → **Custom repositories** → add this repository with type **Dashboard**.
+[![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=mikey0000&repository=mammotion-mow-planner-card&category=plugin)
+
+1. Open the repository in HACS with the button above. If HACS doesn't list it, add it first: HACS → ⋮ → **Custom repositories**, with type **Dashboard**.
 2. Install **Mammotion Mow Planner Card**.
 3. Reload the browser.
+
+Both cards come in the one file, so installing it adds the Mower card too.
 
 ### Manual
 
