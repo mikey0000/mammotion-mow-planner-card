@@ -179,7 +179,16 @@ npm run check   # typecheck, lint, tests and build
 
 The demo page runs the card against made-up mowers: a docked Luba 2, a Yuka Mini that is mowing, and a docked Yuka with a grass collector. Starting a job makes the demo report it two seconds later. Service calls are listed under the card and never leave the page. Add `?dark`, `?lang=de`, `?lang=he` (right-to-left), `?single`, `?map=empty`, `?map=error`, `?old` (an integration older than 0.6.25), `?failsave` (every save fails) or `?failstart` (every start fails) to the URL to try other states. Saved settings are kept in the browser across reloads; add `?reset` to start from the demo's defaults again.
 
-`npm run build` writes `dist/mammotion-mow-planner-card.js`. Pushing a `v*` tag builds it and attaches it to the GitHub release, which is what HACS installs.
+`npm run build` writes `dist/mammotion-mow-planner-card.js`, which is what HACS installs from the latest GitHub release.
+
+To release, bump the version in `package.json` on `main`, then push an annotated tag for it:
+
+```sh
+git tag -a v1.2.3 -m "What changed, in Markdown"
+git push origin v1.2.3
+```
+
+The Build workflow checks the tag matches `package.json` and publishes the release with the bundle attached, using the tag's message as the notes. A tag with a hyphen, such as `v1.2.3-beta.1`, becomes a pre-release. Don't create the release by hand: the workflow does it.
 
 | Dependency         | Why                                                       |
 | ------------------ | --------------------------------------------------------- |
