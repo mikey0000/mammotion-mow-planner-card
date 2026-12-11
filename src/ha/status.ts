@@ -72,7 +72,8 @@ export function readStatus(hass: HomeAssistant, entityId: string): MowerStatus {
     }),
   );
   return {
-    asleep: sensor("activity_mode")?.state === "MODE_SLEEPING",
+    // Integrations before the enum sensors went lower case report MODE_SLEEPING.
+    asleep: sensor("activity_mode")?.state.toLowerCase() === "mode_sleeping",
     charging: charging?.state === "on",
     raining: find("binary_sensor", (e) => e.key === "rain_detected")?.state === "on",
     updateAvailable: find("update", () => true)?.state === "on",

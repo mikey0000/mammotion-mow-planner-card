@@ -74,7 +74,7 @@ function statusEntities(): FakeEntity[] {
         },
       },
     }),
-    on("activity_mode", "sensor.luba_activity_mode", "MODE_READY"),
+    on("activity_mode", "sensor.luba_activity_mode", "mode_ready"),
     on(undefined, "binary_sensor.luba_charging", "on", { device_class: "battery_charging" }),
     on("rain_detected", "binary_sensor.luba_rain", "off"),
     on("blade_used_time", "sensor.luba_blade_used_time", "101.5", { unit_of_measurement: "h" }),
@@ -108,7 +108,7 @@ function next(
 const asleep = (hass: FakeHass) =>
   next(hass, {
     [LUBA]: { state: "unknown", attributes: { running_job: undefined, running_job_modifiable: undefined } },
-    "sensor.luba_activity_mode": { state: "MODE_SLEEPING" },
+    "sensor.luba_activity_mode": { state: "mode_sleeping" },
   });
 
 const mowing = (hass: FakeHass) =>
@@ -261,6 +261,13 @@ describe("status", () => {
     expect(text(card)).toContain("Asleep");
     await click(card, buttonNamed(root(card), "Wake up"));
     expect(calls(hass, "press")).toEqual([expect.objectContaining({ target: { entity_id: WAKE } })]);
+  });
+
+  it("still calls a mower asleep on an integration that reports MODE_SLEEPING", async () => {
+    const card = await mount(
+      next(asleep(hassWith()), { "sensor.luba_activity_mode": { state: "MODE_SLEEPING" } }),
+    );
+    expect(text(card)).toContain("Asleep");
   });
 
   it("pauses and docks a mowing mower", async () => {
@@ -612,7 +619,7 @@ describe("map loading", () => {
     fail = false;
     card.hass = next(hass, {
       [LUBA]: { state: "docked" },
-      "sensor.luba_activity_mode": { state: "MODE_READY" },
+      "sensor.luba_activity_mode": { state: "mode_ready" },
     });
     await settle(card);
     expect(mapOf(card)).not.toBeNull();
