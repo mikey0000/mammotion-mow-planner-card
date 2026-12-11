@@ -243,7 +243,7 @@ function statusEntities(mower: DemoMower): [string | undefined, string, string, 
   // The last mower dozes on its dock, to show the asleep look.
   const asleep = mower.slug === "yuka";
   return [
-    ["activity_mode", "sensor", asleep ? "MODE_SLEEPING" : "MODE_READY", {}],
+    ["activity_mode", "sensor", asleep ? "mode_sleeping" : "mode_ready", {}],
     [
       undefined,
       "binary_sensor",
